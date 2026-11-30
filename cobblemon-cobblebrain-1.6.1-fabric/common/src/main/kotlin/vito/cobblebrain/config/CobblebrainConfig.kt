@@ -12,6 +12,7 @@ data class CobblebrainConfig(
     @com.google.gson.annotations.SerializedName(value = "maxPokemonDislikes", alternate = ["maxAiDislikes"])
     var maxPokemonDislikes: Int = 5,
     var maxNotableBlocks: Int = 10,
+    var maxNearbyItems: Int = 8,
 
     // ================= DIALOGUE & UI SETTINGS =================
     var allowPokemonPVP: Boolean = false,
@@ -33,7 +34,6 @@ data class CobblebrainConfig(
     var dialogueOnBattle: Boolean = true,
     var spontaneousDialogueChance: Double = 0.05,
     var listenToChat: Boolean = false,
-    var onlyNearbyChat: Boolean = false,
     var maxStoredMemories: Int = 90,
     var maxRelevantMemories: Int = 4,
     var favoriteMemorySlots: Int = 5,
@@ -57,6 +57,8 @@ data class CobblebrainConfig(
     var allowClientPersonalityEditing: Boolean = true,
     var allowCustomClientPrompt: Boolean = true,
     var enableTraits: Boolean = true,
+    var enablePasturePokemonDialogue: Boolean = true,
+    var experimentalSharedPokemonDialogue: Boolean = false,
     var wildPokemonCanBeHostile: Boolean = false,
     var hostileDamageMultiplier: Float = 0.75f,
     var actionSettings: ActionSettings = ActionSettings()

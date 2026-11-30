@@ -49,6 +49,22 @@ object CobblebrainClientHandlerFabric {
             }
         }
 
+        CobblebrainClientCommon.sendInteractionRadiusToServer = { radius ->
+            if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                ClientPlayNetworking.send(
+                    CobblebrainPayloads.PlayerInteractionRadiusPayload(radius)
+                )
+            }
+        }
+
+        CobblebrainClientCommon.sendChatListenDistanceToServer = { distance ->
+            if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                ClientPlayNetworking.send(
+                    CobblebrainPayloads.PlayerChatListenDistancePayload(distance)
+                )
+            }
+        }
+
         CobblebrainClientCommon.sendOfflineSettingsToServer = { offlineMode, offlineTalkMode ->
             if (net.minecraft.client.Minecraft.getInstance().player != null) {
                 ClientPlayNetworking.send(
@@ -112,6 +128,8 @@ object CobblebrainClientHandlerFabric {
                 val nickname = config.preferredName.ifBlank { client.user.name }
                 val forceOfflineMode = SyncedConfig.forceOfflineMode && !client.isLocalServer
                 CobblebrainClientCommon.sendNicknameToServer?.invoke(nickname)
+                CobblebrainClientCommon.sendInteractionRadiusToServer?.invoke(config.wildPokemonInteractionRadius)
+                CobblebrainClientCommon.sendChatListenDistanceToServer?.invoke(config.playerChatListenDistance)
                 CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
                     config.offlineMode || forceOfflineMode,
                     config.offlineTalkMode

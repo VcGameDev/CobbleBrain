@@ -32,6 +32,22 @@ object CobblebrainClientRuntimeNeoForge {
             }
         }
 
+        CobblebrainClientCommon.sendInteractionRadiusToServer = { radius ->
+            if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                    CobblebrainPayloads.PlayerInteractionRadiusPayload(radius)
+                )
+            }
+        }
+
+        CobblebrainClientCommon.sendChatListenDistanceToServer = { distance ->
+            if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                    CobblebrainPayloads.PlayerChatListenDistancePayload(distance)
+                )
+            }
+        }
+
         CobblebrainClientCommon.sendOfflineSettingsToServer = { offlineMode, offlineTalkMode ->
             if (net.minecraft.client.Minecraft.getInstance().player != null) {
                 net.neoforged.neoforge.network.PacketDistributor.sendToServer(

@@ -1,9 +1,11 @@
 package vito.cobblebrain.client
 
 import com.google.gson.Gson
+import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.EditBox
+import net.minecraft.client.gui.components.MultiLineEditBox
 import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
@@ -37,7 +39,7 @@ class PersonalityEditScreen(
 
     private var currentTab = 0
 
-    private var aboutEdit: EditBox? = null
+    private var aboutEdit: AboutMultiLineEditBox? = null
     private var addInputEdit: EditBox? = null
 
     // Memory Diary widgets
@@ -73,6 +75,7 @@ class PersonalityEditScreen(
     private val bottomBarH = 45
     private val complexityBarY = 28
     private val maxItemTextW = 88
+    private val aboutMaxLength = 3500
 
     private fun visibleRows(): Int {
         val listAreaH = height - listAreaTop - addAreaH - bottomBarH
@@ -103,6 +106,9 @@ class PersonalityEditScreen(
     }
 
     override fun init() {
+        saveCurrentAbout()
+        savePendingInput()
+
         val sw = width
         val isReadOnly = !SyncedConfig.allowClientPersonalityEditing
 
@@ -283,14 +289,25 @@ class PersonalityEditScreen(
         if (currentTab == 0) {
             // ================= GENERAL TAB =================
             val editW = 260
-            val editH = 20
+            val boxW = editW - 8 // Reserve 8px for MultiLineEditBox's external scrollbar
             val startX = sw / 2 - editW / 2
             val startY = listAreaTop + 5
+            val bottomY = height - 28
+            val availableH = (if (!isReadOnly) bottomY - 28 - 18 else bottomY - 18) - startY
+            val editH = availableH.coerceIn(36, 220)
 
-            val box = EditBox(font, startX, startY, editW, editH, Component.translatable("cobblebrain.screen.personality_edit.about_desc"))
-            box.setMaxLength(300)
-            box.value = personality.about
-            box.setEditable(!isReadOnly)
+            val box = AboutMultiLineEditBox(
+                font,
+                startX,
+                startY,
+                boxW,
+                editH,
+                Component.translatable("cobblebrain.placeholder.write_here"),
+                Component.translatable("cobblebrain.screen.personality_edit.about_desc")
+            )
+            box.setCharacterLimit(aboutMaxLength)
+            box.setValue(personality.about)
+            box.readOnly = isReadOnly
             aboutEdit = box
             addRenderableWidget(box)
 
@@ -319,7 +336,7 @@ class PersonalityEditScreen(
                 val btnW = 84
                 val btnGap = 4
                 val toggleStartX = sw / 2 - 130
-                val btnY = listAreaTop + 35
+                val btnY = startY + editH + 18
 
                 val talkKey = if (personality.effectiveCanTalk) "cobblebrain.button.toggle_dialogue.on" else "cobblebrain.button.toggle_dialogue.off"
                 addRenderableWidget(
@@ -1179,4 +1196,26 @@ class PersonalityEditScreen(
     }
 
     override fun shouldCloseOnEsc(): Boolean = true
+}
+
+private class AboutMultiLineEditBox(
+    font: Font,
+    x: Int,
+    y: Int,
+    width: Int,
+    height: Int,
+    placeholder: Component,
+    message: Component
+) : MultiLineEditBox(font, x, y, width, height, placeholder, message) {
+    var readOnly: Boolean = false
+
+    override fun charTyped(codePoint: Char, modifiers: Int): Boolean {
+        if (readOnly) return false
+        return super.charTyped(codePoint, modifiers)
+    }
+
+    override fun keyPressed(keyCode: Int, scanCode: Int, modifiers: Int): Boolean {
+        if (readOnly && !Screen.isCopy(keyCode) && !Screen.isSelectAll(keyCode)) return false
+        return super.keyPressed(keyCode, scanCode, modifiers)
+    }
 }

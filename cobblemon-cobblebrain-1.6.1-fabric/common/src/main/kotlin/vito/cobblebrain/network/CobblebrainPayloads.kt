@@ -305,6 +305,36 @@ object CobblebrainPayloads {
         override fun type() = TYPE
     }
 
+    data class PlayerInteractionRadiusPayload(val radius: Double) : CustomPacketPayload {
+        companion object {
+            val ID = ResourceLocation("cobblebrain", "player_interaction_radius")
+            val TYPE = CustomPacketPayload.Type<PlayerInteractionRadiusPayload>(ID)
+
+            val CODEC: StreamCodec<RegistryFriendlyByteBuf, PlayerInteractionRadiusPayload> =
+                StreamCodec.of(
+                    { buf, payload -> buf.writeDouble(payload.radius) },
+                    { buf -> PlayerInteractionRadiusPayload(buf.readDouble()) }
+                )
+        }
+
+        override fun type() = TYPE
+    }
+
+    data class PlayerChatListenDistancePayload(val distance: Int) : CustomPacketPayload {
+        companion object {
+            val ID = ResourceLocation("cobblebrain", "player_chat_listen_distance")
+            val TYPE = CustomPacketPayload.Type<PlayerChatListenDistancePayload>(ID)
+
+            val CODEC: StreamCodec<RegistryFriendlyByteBuf, PlayerChatListenDistancePayload> =
+                StreamCodec.of(
+                    { buf, payload -> buf.writeVarInt(payload.distance) },
+                    { buf -> PlayerChatListenDistancePayload(buf.readVarInt()) }
+                )
+        }
+
+        override fun type() = TYPE
+    }
+
     data class OfflineSettingsPayload(val offlineMode: Boolean, val offlineTalkMode: Boolean) : CustomPacketPayload {
         companion object {
             val ID = ResourceLocation("cobblebrain", "offline_settings")

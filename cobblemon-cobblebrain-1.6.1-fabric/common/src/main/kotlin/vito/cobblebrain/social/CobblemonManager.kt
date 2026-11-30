@@ -239,7 +239,7 @@ object ConfigCommands {
                                 player.sendSystemMessage(Component.literal(" "))
 
                                 player.sendSystemMessage(
-                                    Component.literal("/cobblebrain clearChatBubbles <mode>[safe|strong] (OP only) - Removes stuck chat bubbles from the world (safe: tagged bubbles, strong: legacy bubbles, can delete other invisible armor stands with no gravity).")
+                                    Component.literal("/cobblebrain clearChatBubbles <mode>[safe|strong] (Singleplayer / OP) - Removes stuck chat bubbles from the world (safe: tagged bubbles, strong: legacy bubbles, can delete other invisible armor stands with no gravity).")
                                         .withStyle(color)
                                 )
 
@@ -672,7 +672,10 @@ object ConfigCommands {
 
                 .then(
                     Commands.literal("clearChatBubbles")
-                        .requires { src -> src.hasPermission(2) }
+                        .requires { src ->
+                            src.hasPermission(2) ||
+                                (src.server.isSingleplayer && (src.entity as? ServerPlayer)?.let { src.server.isSingleplayerOwner(it.gameProfile) } == true)
+                        }
                         .executes { ctx ->
                             val server = ctx.source.server
                             val removedCount = DialogueSystem.clearChatBubbles(server, strongMode = false)

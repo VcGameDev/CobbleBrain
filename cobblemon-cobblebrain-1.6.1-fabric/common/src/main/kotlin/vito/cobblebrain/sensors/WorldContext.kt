@@ -35,7 +35,18 @@ data class WorldContext(
     val mainHand: String,
     val offHand: String,
     val sensoryData: SensoryData = SensoryData(),
+    val nearbyPastureEntities: List<PokemonEntity> = emptyList(),
+    val nearbyOtherPlayerPokemonEntities: List<PokemonEntity> = emptyList(),
+    val nearbyOtherPlayerPokemon: String = "none",
 )
+
+fun isPasturedPokemonEntity(entity: PokemonEntity): Boolean {
+    return entity.tethering != null || entity.pokemon.tetheringId != null
+}
+
+fun isTrulyWildPokemonEntity(entity: PokemonEntity): Boolean {
+    return entity.pokemon.getOwnerUUID() == null && !isPasturedPokemonEntity(entity)
+}
 
 fun collectWorldContext(player: ServerPlayer): WorldContext {
     val level = player.level() as net.minecraft.server.level.ServerLevel
@@ -127,20 +138,53 @@ fun collectWorldContext(player: ServerPlayer): WorldContext {
         player.boundingBox.inflate(8.0)
     )
 
-    val radius = 12.0
+    val radius = vito.cobblebrain.social.PlayerNicknameManager.getInteractionRadius(player.uuid)
 
-    val nearbyPokemonEntities = level.getEntitiesOfClass(
+    val allPokemonInRadius = level.getEntitiesOfClass(
         PokemonEntity::class.java,
         player.boundingBox.inflate(radius)
-    )
-        .filter { entity ->
-            val ownerUuid = entity.pokemon.getOwnerUUID()
-            val isNotOwned = ownerUuid == null || ownerUuid != player.uuid
+    ).filter { entity ->
+        entity.isAlive && !entity.isRemoved && entity.distanceTo(player) <= radius
+    }
 
-            val distance = entity.distanceTo(player)
+    val nearbyPokemonEntities = allPokemonInRadius.filter { entity ->
+        isTrulyWildPokemonEntity(entity)
+    }
 
-            isNotOwned && distance <= radius
+    val nearbyOtherPlayerPokemonEntities = allPokemonInRadius.filter { entity ->
+        val ownerUuid = entity.pokemon.getOwnerUUID() ?: entity.tethering?.playerId
+        ownerUuid != null && ownerUuid != player.uuid
+    }.sortedBy { it.distanceTo(player) }
+
+    val nearbyOtherPlayerPokemon = nearbyOtherPlayerPokemonEntities
+        .take(8)
+        .map { entity ->
+            val poke = entity.pokemon
+            val rawName = poke.nickname?.string?.takeIf { it.isNotBlank() } ?: poke.species.resourceIdentifier.path
+            val displayName = rawName.replaceFirstChar { it.uppercase() }
+            val ownerUuid = poke.getOwnerUUID() ?: entity.tethering?.playerId
+            val ownerPlayer = ownerUuid?.let { level.server.playerList.getPlayer(it) }
+            val ownerName = when {
+                ownerPlayer != null -> vito.cobblebrain.social.PlayerNicknameManager.get(ownerPlayer.uuid, ownerPlayer.name.string)
+                !entity.tethering?.playerName.isNullOrBlank() -> entity.tethering!!.playerName
+                else -> "another trainer"
+            }
+            val locationSuffix = if (isPasturedPokemonEntity(entity)) ", in pasture" else ""
+            "$displayName (belongs to $ownerName$locationSuffix)"
         }
+        .joinToString(", ")
+        .ifEmpty { "none" }
+
+    val nearbyPastureEntities = if (config.enablePasturePokemonDialogue) {
+        allPokemonInRadius.filter { entity ->
+            val ownerUuid = entity.pokemon.getOwnerUUID() ?: entity.tethering?.playerId
+            isPasturedPokemonEntity(entity) &&
+                ownerUuid == player.uuid &&
+                entity.pokemon.currentHealth > 0
+        }.sortedBy { it.distanceTo(player) }
+    } else {
+        emptyList()
+    }
 
     val nearbyPokemon = nearbyPokemonEntities
         .map { entity ->
@@ -159,7 +203,7 @@ fun collectWorldContext(player: ServerPlayer): WorldContext {
         .joinToString(", ")
         .ifEmpty { "none" }
 
-    val maxItems = try { config.maxNotableBlocks } catch (_: Throwable) { 10 }
+    val maxItems = try { config.maxNearbyItems } catch (_: Throwable) { 8 }
     val nearbyItems = if (nearbyItemsList.isNotEmpty() && maxItems > 0) {
         nearbyItemsList
             .map { itemEntity ->
@@ -225,7 +269,10 @@ fun collectWorldContext(player: ServerPlayer): WorldContext {
         armor,
         mainHand,
         offHand,
-        sensoryData = sensoryData
+        sensoryData = sensoryData,
+        nearbyPastureEntities = nearbyPastureEntities,
+        nearbyOtherPlayerPokemonEntities = nearbyOtherPlayerPokemonEntities,
+        nearbyOtherPlayerPokemon = nearbyOtherPlayerPokemon
     )
 }
 
@@ -433,7 +480,7 @@ object SensoryScanner {
         val notableBlocks = if (maxNotable <= 0) emptyList() else blockCounts.filter { (k, _) -> getBlockWeight(k) >= 15 }
             .map { (k, count) -> Triple(k, count, getBlockWeight(k) * count) }
             .sortedByDescending { it.third }
-            .take(maxNotable.coerceIn(1, 10))
+            .take(maxNotable.coerceIn(1, 20))
             .map { "${it.second}x ${it.first}" }
 
         // Dominant Blocks (weight <= 5, requires count >= 25)

@@ -160,7 +160,7 @@ object DialogueSystemFabric {
             CobblebrainWorldSave.migrateWildToPermanent(event.pokemon)
             val entityTags = event.pokemon.entity?.tags ?: emptySet()
             vito.cobblebrain.engine.StoryListenerManager.onPokemonCatch(event.player, event.pokemon.species.name, entityTags)
-            DialogueSystem.onPokemonCaptured(event.pokemon)
+            DialogueSystem.onPokemonCaptured(event.pokemon, event.player)
         }
 
         // Capture
@@ -174,6 +174,7 @@ object DialogueSystemFabric {
             if (!config.outputGuaranteedCatch) return@subscribe
 
             if (target.tags.contains("cobblebrain:guaranteed_$playerUuid")) {
+                DialogueSystem.markGuaranteedCatchForCapture(target.pokemon.uuid, player.uuid)
                 event.catchRate = 9999.0f
             }
         }
@@ -230,9 +231,7 @@ object DialogueSystemFabric {
                         )
                     )
                 }
-                // Player-killed a Pokémon (existing behaviour)
-                val playerKiller = killer as? ServerPlayer ?: return@register
-                DialogueSystem.onPokemonDeath(entity, playerKiller)
+                DialogueSystem.onPokemonDeath(entity, source)
                 return@register
             }
 

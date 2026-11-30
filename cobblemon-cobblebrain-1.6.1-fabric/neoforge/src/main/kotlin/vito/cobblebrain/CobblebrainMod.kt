@@ -14,6 +14,7 @@ import net.neoforged.fml.loading.FMLEnvironment
 import net.neoforged.neoforge.common.NeoForge
 import net.neoforged.neoforge.event.RegisterCommandsEvent
 import net.neoforged.neoforge.event.server.ServerStartedEvent
+import net.neoforged.neoforge.event.server.ServerStoppingEvent
 import net.neoforged.neoforge.event.server.ServerStoppedEvent
 import net.neoforged.neoforge.event.entity.player.PlayerEvent
 import vito.cobblebrain.client.CobblebrainClientRuntimeNeoForge
@@ -160,9 +161,15 @@ class CobblebrainNeoForge(modEventBus: IEventBus) {
     @SubscribeEvent
     fun onPlayerLogout(event: PlayerEvent.PlayerLoggedOutEvent) {
         val player = event.entity as? ServerPlayer ?: return
+        vito.cobblebrain.social.PlayerNicknameManager.clearPlayer(player.uuid)
         vito.cobblebrain.server.CobblebrainServerHandler.clearPendingRequests(player.uuid)
         DialogueSystem.clearPlayerState(player.uuid)
         vito.cobblebrain.social.WorldEventsSystem.clearPlayerRaids(player.uuid)
+    }
+
+    @SubscribeEvent
+    fun onServerStopping(event: ServerStoppingEvent) {
+        DialogueSystem.clearChatBubbles(event.server, strongMode = false)
     }
 
     @SubscribeEvent
@@ -171,6 +178,7 @@ class CobblebrainNeoForge(modEventBus: IEventBus) {
         vito.cobblebrain.engine.TickManager.clear()
         vito.cobblebrain.social.DiskWriteExecutor.shutdown()
         vito.cobblebrain.social.MemorySystem.clearCache()
+        vito.cobblebrain.social.PlayerNicknameManager.clearAll()
         DialogueSystem.clearAll()
         vito.cobblebrain.social.WorldEventsSystem.clearAll()
     }

@@ -141,6 +141,28 @@ object CobblebrainPayloadRegistrarNeoForge {
         }
 
         registrar.playToServer(
+            CobblebrainPayloads.PlayerInteractionRadiusPayload.TYPE,
+            CobblebrainPayloads.PlayerInteractionRadiusPayload.CODEC
+        ) { payload, context ->
+            val player = context.player() as? ServerPlayer ?: return@playToServer
+
+            context.enqueueWork {
+                vito.cobblebrain.social.PlayerNicknameManager.setInteractionRadius(player.uuid, payload.radius)
+            }
+        }
+
+        registrar.playToServer(
+            CobblebrainPayloads.PlayerChatListenDistancePayload.TYPE,
+            CobblebrainPayloads.PlayerChatListenDistancePayload.CODEC
+        ) { payload, context ->
+            val player = context.player() as? ServerPlayer ?: return@playToServer
+
+            context.enqueueWork {
+                vito.cobblebrain.social.PlayerNicknameManager.setChatListenDistance(player.uuid, payload.distance)
+            }
+        }
+
+        registrar.playToServer(
             CobblebrainPayloads.OfflineSettingsPayload.TYPE,
             CobblebrainPayloads.OfflineSettingsPayload.CODEC
         ) { payload, context ->

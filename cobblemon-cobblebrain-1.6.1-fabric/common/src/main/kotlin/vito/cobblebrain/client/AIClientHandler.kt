@@ -5,14 +5,14 @@ import java.util.concurrent.CompletableFuture
 object AIClientHandler {
     private fun createHandler() = AIHandler()
 
-    fun sendPrompt(prompt: String): CompletableFuture<String> {
+    fun sendPrompt(prompt: String, requestId: String = CobblebrainClientCommon.activeRequestId): CompletableFuture<String> {
         return CompletableFuture.supplyAsync {
             try {
                 val handler = createHandler()
-                handler.respostaNormal(prompt)
+                handler.respostaNormal(prompt, requestId)
             } catch (e: Exception) {
                 val err = "!Error! Failed to generate AI response: ${e.message}"
-                CobblebrainClientCommon.sendToServer?.invoke(err, CobblebrainClientCommon.activeRequestId)
+                CobblebrainClientCommon.sendToServer?.invoke(err, requestId)
                 err
             }
         }
@@ -29,11 +29,11 @@ object AIClientHandler {
         }
     }
 
-    fun sendSummaryPrompt(contextData: String): CompletableFuture<Unit> {
+    fun sendSummaryPrompt(contextData: String, requestId: String = CobblebrainClientCommon.activeRequestId): CompletableFuture<Unit> {
         return CompletableFuture.supplyAsync {
             try {
                 val handler = createHandler()
-                handler.generateSessionSummary(contextData)
+                handler.generateSessionSummary(contextData, requestId)
             } catch (e: Exception) {
                 e.printStackTrace()
             }

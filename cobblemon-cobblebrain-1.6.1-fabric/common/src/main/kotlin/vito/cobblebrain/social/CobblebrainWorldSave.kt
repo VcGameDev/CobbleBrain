@@ -529,6 +529,7 @@ object CobblebrainWorldSave {
         val questObj = JsonObject().apply {
             addProperty("ownerUuid", player.uuid.toString())
             addProperty("giverUuid", giver.uuid.toString())
+            addProperty("giverPokemonUuid", giver.pokemon.uuid.toString())
             addProperty("type", "BATTLE")
             addProperty("targetSpecies", targetSpecies)
             addProperty("targetLevel", targetLevel)
@@ -593,6 +594,7 @@ object CobblebrainWorldSave {
         val questObj = JsonObject().apply {
             addProperty("ownerUuid", player.uuid.toString())
             addProperty("giverUuid", giver.uuid.toString())
+            addProperty("giverPokemonUuid", giver.pokemon.uuid.toString())
             addProperty("type", "ITEM")
             addProperty("target", target)
             addProperty("amount", amount)
@@ -650,6 +652,7 @@ object CobblebrainWorldSave {
         val questObj = JsonObject().apply {
             addProperty("ownerUuid", player.uuid.toString())
             addProperty("giverUuid", giver.uuid.toString())
+            addProperty("giverPokemonUuid", giver.pokemon.uuid.toString())
             addProperty("type", "ADVICE")
             addProperty("status", "IN_PROGRESS")
             addProperty("giverSpecies", giver.pokemon.species.name)
@@ -692,6 +695,7 @@ object CobblebrainWorldSave {
         val questObj = JsonObject().apply {
             addProperty("ownerUuid", player.uuid.toString())
             addProperty("giverUuid", giver.uuid.toString())
+            addProperty("giverPokemonUuid", giver.pokemon.uuid.toString())
             addProperty("type", "LOCATION")
             addProperty("targetX", targetX)
             addProperty("targetY", targetY)
@@ -731,6 +735,7 @@ object CobblebrainWorldSave {
         val questObj = JsonObject().apply {
             addProperty("ownerUuid", player.uuid.toString())
             addProperty("giverUuid", giver.uuid.toString())
+            addProperty("giverPokemonUuid", giver.pokemon.uuid.toString())
             addProperty("type", "TREASURE")
             addProperty("targetX", targetX)
             addProperty("targetY", 0)

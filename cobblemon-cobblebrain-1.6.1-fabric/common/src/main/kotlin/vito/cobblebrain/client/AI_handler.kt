@@ -425,6 +425,40 @@ class AIHandler {
         return sections.joinToString("\n\n")
     }
 
+    private fun buildStage1RoutingSection(): String {
+        val actionsRestriction = if (SyncedConfig.outputActions) ", optional # actions (separated by |)" else ""
+        val noActionsNote = if (!SyncedConfig.outputActions) "\nDo NOT generate any # action tags." else ""
+        val catchFlag = if (SyncedConfig.outputGuaranteedCatch) "\n- CATCH: Wild Pokémon persuaded and explicitly agrees to join team (wild only)." else ""
+        val questInstruction = if (SyncedConfig.outputQuests) "\nIf a nearby wild Pokémon offers a new quest in dialogue, append &START_QUEST:<PokemonName>:<TYPE> (types: ITEM, BATTLE, TREASURE, ADVICE) and include [FLAG: QUEST]." else ""
+        return """
+        ##ROUTING FLAGS##
+        Append applicable tags at the very end of your response (omit entirely if mundane):
+        Format: [FLAG: TAG1, TAG2]
+
+        - FRIENDSHIP: Meaningful emotional impact (praise, comfort, affection, insult). Skip small-talk/orders.
+        - QUEST: Starting a quest (&START_QUEST), active quest discussion, progress, completion, or advice.
+        - MEMORY: Memorable bonding, humor, secrets, promises, battle milestones. Skip routine small-talk.
+        - TRAIT: Major psychological shift, or discovering/revealing a strong like or dislike. Never for routine chatter or open slots.
+        - QUIRK: Developing or breaking a distinct habit, tic, or ritual from a profound event. Never for routine actions or open slots.
+        - RECAP: Story progression, plans agreed upon, or a companion clearly demonstrating their demeanor.$catchFlag
+        
+        ##STAGE 1 RESTRICTIONS##
+        Generate ONLY in-character spoken dialogue$actionsRestriction and flags.$noActionsNote$questInstruction
+        """.trimIndent()
+    }
+
+    private fun resolveOutputFormatToUse(): String {
+        if (SyncedConfig.useDefaultOutput || !SyncedConfig.allowCustomClientPrompt) {
+            return getDefaultOutputFormat()
+        }
+        val custom = clientConfig.outputFormat
+        return if (SyncedConfig.optimizedMode && !custom.contains("[FLAG:", ignoreCase = true)) {
+            "$custom\n\n${buildStage1RoutingSection()}"
+        } else {
+            custom
+        }
+    }
+
     private fun getDefaultOutputFormat(): String {
         if (SyncedConfig.optimizedMode) {
             val sections = mutableListOf<String>()
@@ -442,25 +476,7 @@ class AIHandler {
 
             if (clientConfig.psychicTranslation) sections += PSYCHIC_TRANSLATION
             sections += GENERAL
-            val actionsRestriction = if (SyncedConfig.outputActions) ", optional # actions (separated by |)" else ""
-            val noActionsNote = if (!SyncedConfig.outputActions) "\nDo NOT generate any # action tags." else ""
-            val catchFlag = if (SyncedConfig.outputGuaranteedCatch) "\n- CATCH: Wild Pokémon persuaded and explicitly agrees to join team (wild only)." else ""
-            val questInstruction = if (SyncedConfig.outputQuests) "\nIf a nearby wild Pokémon offers a new quest in dialogue, append &START_QUEST:<PokemonName>:<TYPE> (types: ITEM, BATTLE, TREASURE, ADVICE) and include [FLAG: QUEST]." else ""
-            sections += """
-            ##ROUTING FLAGS##
-            Append applicable tags at the very end of your response (omit entirely if mundane):
-            Format: [FLAG: TAG1, TAG2]
-
-            - FRIENDSHIP: Meaningful emotional impact (praise, comfort, affection, insult). Skip small-talk/orders.
-            - QUEST: Starting a quest (&START_QUEST), active quest discussion, progress, completion, or advice.
-            - MEMORY: Memorable bonding, humor, secrets, promises, battle milestones. Skip routine small-talk.
-            - TRAIT: Major psychological shift, or discovering/revealing a strong like or dislike. Never for routine chatter or open slots.
-            - QUIRK: Developing or breaking a distinct habit, tic, or ritual from a profound event. Never for routine actions or open slots.
-            - RECAP: Story progression, plans agreed upon, or a companion clearly demonstrating their demeanor.$catchFlag
-            
-            ##STAGE 1 RESTRICTIONS##
-            Generate ONLY in-character spoken dialogue$actionsRestriction and flags.$noActionsNote$questInstruction
-            """.trimIndent()
+            sections += buildStage1RoutingSection()
 
             return sections.joinToString("\n\n")
         }
@@ -777,7 +793,7 @@ class AIHandler {
         return response.trim()
     }
 
-    fun respostaNormal(prompt: String): String {
+    fun respostaNormal(prompt: String, requestId: String = CobblebrainClientCommon.activeRequestId): String {
         println("respostaNormal activated")
 
         val cleanPrompt = prompt
@@ -823,7 +839,7 @@ class AIHandler {
             val msg = extractErrorMessage(responseText)
             lastPromptHash = null
             log("Error handled for prompt ${sha256(prompt)}: $msg")
-            CobblebrainClientCommon.sendToServer?.invoke(msg, CobblebrainClientCommon.activeRequestId)
+            CobblebrainClientCommon.sendToServer?.invoke(msg, requestId)
             return msg
         }
 
@@ -839,7 +855,7 @@ class AIHandler {
         historico.add(Mensagem("assistant", sanitizedRaw))
         limitarHistorico()
 
-        CobblebrainClientCommon.sendToServer?.invoke(formatted, CobblebrainClientCommon.activeRequestId)
+        CobblebrainClientCommon.sendToServer?.invoke(formatted, requestId)
 
         // Process LAST INTERACTIONS for local ConversationMemory
         val parts = formatted.split("|").map { it.trim() }
@@ -909,7 +925,7 @@ class AIHandler {
         return formatted
     }
 
-    fun generateSessionSummary(contextData: String) {
+    fun generateSessionSummary(contextData: String, requestId: String = CobblebrainClientCommon.activeRequestId) {
         val systemOverride = "You are an RPG narrator. Summarize the following events of this session in 2 or 3 short sentences. Focus on the player's interactions with Pokémon, quests, and main events. Do NOT output dialogue or formatting. Start your response EXACTLY with [SUMMARY_RESPONSE]."
         val prompt = "Recent Events & Active Quests:\n$contextData"
         
@@ -935,7 +951,7 @@ class AIHandler {
             responseText.replace("\\n", "\n").replace("\n", " ").replace("\\", "")
         }
 
-        CobblebrainClientCommon.sendToServer?.invoke(formatted, CobblebrainClientCommon.activeRequestId)
+        CobblebrainClientCommon.sendToServer?.invoke(formatted, requestId)
     }
 
     fun generateBackgroundState(prompt: String): String {
@@ -1161,11 +1177,7 @@ class AIHandler {
         val extraJson = if (extras.isNotEmpty()) ",\n" + extras.joinToString(",\n") else ""
 
         // Do not include "model" for Player2
-        val outputFormatToUse = if (SyncedConfig.optimizedMode || SyncedConfig.useDefaultOutput) {
-            getDefaultOutputFormat()
-        } else {
-            clientConfig.outputFormat
-        }
+        val outputFormatToUse = resolveOutputFormatToUse()
 
         val promptInstructions = getCombinedSystemInstructions()
         val systemContent = systemOverride ?: if (promptInstructions.isNotBlank()) "$promptInstructions\n\n$outputFormatToUse" else outputFormatToUse
@@ -1253,11 +1265,7 @@ class AIHandler {
 
         val url = "$apiBase/v1beta/models/$currentModel:generateContent?key=$currentKey"
 
-        val outputFormatToUse = if (SyncedConfig.optimizedMode || SyncedConfig.useDefaultOutput) {
-            getDefaultOutputFormat()
-        } else {
-            clientConfig.outputFormat
-        }
+        val outputFormatToUse = resolveOutputFormatToUse()
 
         val promptInstructions = getCombinedSystemInstructions()
         val systemContent = systemOverride ?: if (promptInstructions.isNotBlank()) "$promptInstructions\n\n$outputFormatToUse" else outputFormatToUse

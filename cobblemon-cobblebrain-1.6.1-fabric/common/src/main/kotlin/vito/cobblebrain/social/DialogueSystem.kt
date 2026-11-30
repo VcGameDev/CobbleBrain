@@ -6,6 +6,7 @@ import com.cobblemon.mod.common.api.events.battles.BattleVictoryEvent
 import com.cobblemon.mod.common.api.events.pokemon.PokemonSentEvent
 import com.cobblemon.mod.common.battles.BattleRegistry
 import com.cobblemon.mod.common.entity.pokemon.PokemonEntity
+import com.cobblemon.mod.common.Cobblemon
 import com.cobblemon.mod.common.CobblemonItems
 import net.minecraft.server.MinecraftServer
 import net.minecraft.server.level.ServerPlayer
@@ -42,6 +43,8 @@ import vito.cobblebrain.currentServer
 import vito.cobblebrain.sensors.CommandState
 import vito.cobblebrain.sensors.WorldContext
 import vito.cobblebrain.sensors.collectWorldContext
+import vito.cobblebrain.sensors.isPasturedPokemonEntity
+import vito.cobblebrain.sensors.isTrulyWildPokemonEntity
 import vito.cobblebrain.sensors.parseCommand
 import java.lang.Math.toDegrees
 import java.util.UUID
@@ -102,8 +105,38 @@ object DialogueSystem {
         val sendAtTick: Long,
         val speaker: Pokemon? = null,
         val pitchMod: Float = 0f,
-        val targetName: String? = null
+        val targetName: String? = null,
+        val preserveDisplayName: Boolean = false,
+        val sharedRecipients: List<UUID> = emptyList()
     )
+
+    private data class SharedDialogueContext(
+        val speakerUuid: UUID,
+        val listenerUuids: Set<UUID>,
+        val includedPokemonByOwner: Map<UUID, List<Pokemon>>,
+        val aliasesByPokemonUuid: Map<UUID, String>,
+        val createdTick: Long
+    )
+    private val activeSharedDialogues = ConcurrentHashMap<UUID, SharedDialogueContext>()
+
+    fun isSharedMultiplayerDialogueActive(speaker: ServerPlayer? = null): Boolean {
+        if (!config.experimentalSharedPokemonDialogue ||
+            !config.optimizedMode ||
+            config.allowCustomClientPrompt ||
+            config.allowClientPersonalityEditing
+        ) return false
+        if (speaker != null && OfflinePlayers.isOffline(speaker.uuid)) return false
+        return true
+    }
+
+    private const val MAX_PASTURE_POKEMON_IN_PROMPT = 7
+    private val recentPastureParticipants = ConcurrentHashMap<UUID, MutableMap<UUID, Long>>()
+
+    private fun markPastureParticipant(playerUuid: UUID, pokemonUuid: UUID, currentTick: Long) {
+        val map = recentPastureParticipants.computeIfAbsent(playerUuid) { ConcurrentHashMap() }
+        map.entries.removeIf { it.value <= currentTick }
+        map[pokemonUuid] = currentTick + 1200L // 60 seconds continuity window
+    }
 
     data class TemporaryFeedback(
         val text: String,
@@ -124,11 +157,14 @@ object DialogueSystem {
             )
     }
 
-    // Social gaze tracking state
-    private var currentSpeaker: Pokemon? = null
-    private var currentSpeakerTarget: LivingEntity? = null
-    private var speakerUntilTick: Long = 0L
-    private val currentViewers = mutableListOf<Pokemon>()
+    // Social gaze tracking state (isolated per player for multiplayer)
+    private data class SocialGazeState(
+        val speaker: Pokemon,
+        val target: LivingEntity?,
+        val untilTick: Long,
+        val viewers: List<Pokemon>
+    )
+    private val socialGazeByPlayer = ConcurrentHashMap<UUID, SocialGazeState>()
     private val playerSleepingState = mutableMapOf<UUID, Boolean>()
  
     // Tracks the last moment each player triggered the logic
@@ -258,8 +294,18 @@ object DialogueSystem {
         bubbleText.clear()
         bubbleSpeed.clear()
         bubbleLevelMap.clear()
-        currentSpeaker = null
-        currentViewers.clear()
+        bubbleStands.clear()
+        bubbleUntilTick.clear()
+        secondaryBubbleStands.clear()
+        secondaryBubbleLevelMap.clear()
+        secondaryBubbleState.clear()
+        guaranteedCatchPokemon.clear()
+        guaranteedCatchByPokemonUuid.clear()
+        activeWildAttentions.clear()
+        recentPastureParticipants.clear()
+        CobblebrainWorldSave.followers.clear()
+        socialGazeByPlayer.clear()
+        activeSharedDialogues.clear()
     }
 
     fun onChat(sender: ServerPlayer, rawContent: String) {
@@ -267,64 +313,32 @@ object DialogueSystem {
         MusicManager.recordPlayerChatMessage(sender.uuid, rawContent)
         if (!config.listenToChat) return
 
-        if (config.onlyNearbyChat) {
-
-            val nearbyPlayers = sender.server.playerList.players.filter {
-                it == sender || (it.level() == sender.level() && it.distanceTo(sender) <= 15.0)
-            }
-
-            val hasOtherNearby = sender.server.playerList.players.any {
-                it != sender && it.level() == sender.level() && it.distanceTo(sender) <= 15.0
-            }
-
-            if (!hasOtherNearby) {
-                sender.sendSystemMessage(
-                    Component.translatable("cobblebrain.only_nearby_messages.warning")
-                )
-            }
-
-            nearbyPlayers.forEach { player ->
-
-                val conteudo = if (player == sender) {
-
-                    """
-            [CHAT MESSAGE]
-            ${sender.name.string} (OWNER OF THIS TEAM) said to their Pokémon team:
-            "$rawContent"
-            """.trimIndent()
-
-                } else {
-
-                    """
-            [CHAT MESSAGE]
-            ${sender.name.string} (EXTERNAL PLAYER) said nearby:
-            "$rawContent"
-
-            IMPORTANT:
-            - The Pokémon team belongs to ${player.name.string}
-            - ${sender.name.string} is NOT the owner of this team
-            - Treat ${sender.name.string} as another nearby person
-            """.trimIndent()
-                }
-
-                onPlayerChat(player, conteudo)
-            }
-
+        // When experimental shared dialogue is active, listeners whose active Pokémon join sender's conversation
+        // will receive the shared dialogue + parallel Stage 2 instead of launching a competing Stage 1 call.
+        val coveredListenerUuids: Set<UUID> = if (isSharedMultiplayerDialogueActive(sender)) {
+            val senderCtx = collectWorldContext(sender)
+            selectSharedOtherTrainerPokemon(sender, senderCtx.nearbyOtherPlayerPokemonEntities, rawContent)
+                .mapNotNull { it.pokemon.getOwnerUUID() }
+                .toSet()
         } else {
+            emptySet()
+        }
 
-            sender.server.playerList.players.forEach { player ->
-
-                val conteudo = if (player == sender) {
-
-                    """
+        sender.server.playerList.players.forEach { player ->
+            if (player == sender) {
+                val conteudo = """
             [CHAT MESSAGE]
             ${sender.name.string} (OWNER OF THIS TEAM) said to their Pokémon team:
             "$rawContent"
             """.trimIndent()
-
-                } else {
-
-                    """
+                onPlayerChat(player, conteudo)
+            } else if (player.uuid !in coveredListenerUuids) {
+                val listenDist = PlayerNicknameManager.getChatListenDistance(player.uuid)
+                if (listenDist > 0 &&
+                    player.level() == sender.level() &&
+                    player.distanceTo(sender) <= listenDist.toDouble()
+                ) {
+                    val conteudo = """
             [CHAT MESSAGE]
             ${sender.name.string} (EXTERNAL PLAYER) said nearby:
             "$rawContent"
@@ -334,9 +348,8 @@ object DialogueSystem {
             - ${sender.name.string} is NOT the owner of this team
             - Treat ${sender.name.string} as another nearby person
             """.trimIndent()
+                    onPlayerChat(player, conteudo)
                 }
-
-                onPlayerChat(player, conteudo)
             }
         }
     }
@@ -757,6 +770,22 @@ object DialogueSystem {
         }
     }
 
+    private fun bringQuestGiverNearPlayer(player: ServerPlayer, quest: JsonObject) {
+        if (quest.get("giverCaptured")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) return
+        val giverUuidStr = quest.get("giverUuid")?.takeIf { it.isJsonPrimitive }?.asString ?: return
+        val level = player.serverLevel()
+        val giver = CobblebrainWorldSave.followers[giverUuidStr]?.first
+            ?.takeIf { it.isAlive && !it.isRemoved && it.level() == level }
+            ?: runCatching { level.getEntity(UUID.fromString(giverUuidStr)) as? PokemonEntity }.getOrNull()
+                ?.takeIf { it.isAlive && !it.isRemoved && it.pokemon.getOwnerUUID() == null }
+            ?: return
+        val maxDist = (PlayerNicknameManager.getInteractionRadius(player.uuid) - 1.5).coerceAtLeast(1.5).toFloat()
+        if (giver.distanceTo(player) > maxDist) {
+            giver.teleportTo(player.x, player.y, player.z)
+            giver.navigation.stop()
+        }
+    }
+
     fun onBattleVictory(event: BattleVictoryEvent) {
         val battle = event.battle
         for (player in battle.players) {
@@ -765,7 +794,6 @@ object DialogueSystem {
                 resetBattleQuestStarted(player)
             }
         }
-        if (!config.dialogueOnBattle) return
 
         for (player in battle.players) {
             val myActor = battle.actors.firstOrNull { it.uuid == player.uuid } ?: continue
@@ -789,8 +817,10 @@ object DialogueSystem {
                 )
             }
 
-            lastBattleDialogueTime[player.uuid] = System.currentTimeMillis()
-            scheduledMessages[player.uuid]?.clear()
+            if (config.dialogueOnBattle) {
+                lastBattleDialogueTime[player.uuid] = System.currentTimeMillis()
+                scheduledMessages[player.uuid]?.clear()
+            }
 
             if (won) {
                 var sent = false
@@ -808,6 +838,8 @@ object DialogueSystem {
                         if (defeatedName.equals(targetSpecies, ignoreCase = true)) {
                             val giverName =
                                 CobblebrainWorldSave.getGiverNameFromQuest(activeQuest)
+
+                            bringQuestGiverNearPlayer(player, activeQuest)
 
                             val storyId = activeQuest.get("storyId")?.asString ?: "generic"
 
@@ -837,12 +869,7 @@ object DialogueSystem {
                                 val prompt = buildPrompt(
                                     player,
                                     ativos,
-                                    Component.translatable(
-                                        "cobblebrain.prompt.quest_battle_victory",
-                                        player.name.string,
-                                        targetSpecies,
-                                        giverName
-                                    ).string
+                                    "IMPORTANT: ${player.name.string} defeated the $targetSpecies and completed $giverName's battle quest! $giverName should thank the player and react to the victory!"
                                 )
 
                                 isWaitingForQuestResponse[player.uuid] = true
@@ -861,17 +888,14 @@ object DialogueSystem {
                 }
 
                 // Victory without quest
-                if (!sent) {
+                if (!sent && config.dialogueOnBattle) {
                     if (!OfflinePlayers.isOffline(player.uuid)) {
                         val ativos = PokemonQuery.findActivePokemon(player)
 
                         val prompt = buildPrompt(
                             player,
                             ativos,
-                            Component.translatable(
-                                "cobblebrain.prompt.battle_victory",
-                                player.name.string
-                            ).string
+                            "IMPORTANT: ${player.name.string}'s team has just won a battle. The Pokémon react to the victory."
                         )
 
                         sendToPlayer?.invoke(player, prompt)
@@ -882,16 +906,13 @@ object DialogueSystem {
                 // Defeat
                 // Sync cooldowns for player
                 vito.cobblebrain.sensors.PokemonCommands.syncCooldowns(player)
-                if (!OfflinePlayers.isOffline(player.uuid)) {
+                if (config.dialogueOnBattle && !OfflinePlayers.isOffline(player.uuid)) {
                     val ativos = PokemonQuery.findActivePokemon(player)
 
                     val prompt = buildPrompt(
                         player,
                         ativos,
-                        Component.translatable(
-                            "cobblebrain.prompt.battle_defeat",
-                            player.name.string
-                        ).string
+                        "IMPORTANT: ${player.name.string}'s team has lost the battle. Pokémon are exhausted or concerned."
                     )
 
                     sendToPlayer?.invoke(player, prompt)
@@ -900,13 +921,152 @@ object DialogueSystem {
         }
     }
 
-    fun onPokemonDeath(entity: PokemonEntity, killer: ServerPlayer) {
+    fun onPokemonDeath(entity: PokemonEntity, source: DamageSource) {
         val speciesName = entity.pokemon.species.name
+        val directAttacker = source.entity
+        val server = (entity.level() as? ServerLevel)?.server ?: currentServer
 
-        println("[DEBUG] ${killer.name.string} matou $speciesName")
+        // Clean up follower / secondary bubble / wild attention state for dead wild Pokémon
+        if (entity.pokemon.getOwnerUUID() == null) {
+            val followerIter = CobblebrainWorldSave.followers.entries.iterator()
+            while (followerIter.hasNext()) {
+                val entry = followerIter.next()
+                val followerEntity = entry.value.first
+                val goal = entry.value.third
+                if (followerEntity.uuid == entity.uuid || followerEntity.pokemon.uuid == entity.pokemon.uuid) {
+                    MobBridge.removeGoal?.invoke(followerEntity, goal)
+                    followerEntity.navigation.stop()
+                    followerIter.remove()
+                    discardSecondaryBubble(followerEntity.uuid)
+                    clearWildAttention(followerEntity.uuid)
+                }
+            }
+            discardSecondaryBubble(entity.uuid)
+            discardSecondaryBubble(entity.pokemon.uuid)
+            clearWildAttention(entity.uuid)
+            clearWildAttention(entity.pokemon.uuid)
+            guaranteedCatchByPokemonUuid.remove(entity.pokemon.uuid)
 
-        adjustKarma(killer, speciesName, -1)
-        adjustKillCount(killer, speciesName, 1)
+            val candidateGiverIds = setOf(entity.uuid.toString(), entity.pokemon.uuid.toString())
+            val questsRoot = CobblebrainWorldSave.data.getAsJsonObject("quests")
+            val activeMatches = if (questsRoot != null) {
+                val list = mutableListOf<JsonObject>()
+                val storyObj = questsRoot.get("active_story")?.takeIf { it.isJsonObject }?.asJsonObject
+                if (storyObj != null && storyObj.size() > 0) list.add(storyObj)
+                questsRoot.get("active_secondary")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { el ->
+                    if (el.isJsonObject) list.add(el.asJsonObject)
+                }
+                list.filter { q ->
+                    q.get("status")?.takeIf { it.isJsonPrimitive }?.asString == "IN_PROGRESS" &&
+                        q.get("giverCaptured")?.takeIf { it.isJsonPrimitive }?.asBoolean != true &&
+                        (
+                            q.get("giverPokemonUuid")?.takeIf { it.isJsonPrimitive }?.asString in candidateGiverIds ||
+                                q.get("giverUuid")?.takeIf { it.isJsonPrimitive }?.asString in candidateGiverIds
+                        )
+                }
+            } else emptyList()
+
+            if (activeMatches.isNotEmpty()) {
+                // Determine if death was caused by a player (direct attack, TNT/projectile, player's Pokémon, or knockback/killCredit)
+                val responsiblePlayer: ServerPlayer?
+                val causeDescription: (String) -> String
+
+                when {
+                    directAttacker is ServerPlayer -> {
+                        responsiblePlayer = directAttacker
+                        val pName = directAttacker.name.string
+                        causeDescription = { giverName ->
+                            when (source.msgId) {
+                                "explosion.player", "explosion" ->
+                                    "$pName killed $giverName with an explosion (TNT/explosive)"
+                                "arrow", "trident", "thrown", "fireball" ->
+                                    "$pName killed $giverName with a ranged attack (${source.msgId})"
+                                "magic", "indirectMagic" ->
+                                    "$pName killed $giverName with magic/potion"
+                                else ->
+                                    "$pName directly attacked and killed $giverName"
+                            }
+                        }
+                    }
+                    directAttacker is PokemonEntity && directAttacker.pokemon.getOwnerUUID() != null -> {
+                        val ownerId = directAttacker.pokemon.getOwnerUUID()!!
+                        responsiblePlayer = server?.playerList?.getPlayer(ownerId)
+                        val attackerPokeName = directAttacker.pokemon.nickname?.string?.takeIf { it.isNotBlank() }
+                            ?: directAttacker.pokemon.species.name
+                        val pName = responsiblePlayer?.name?.string ?: "their trainer"
+                        causeDescription = { giverName ->
+                            "$attackerPokeName (belonging to $pName) attacked and killed $giverName. NOTE: $attackerPokeName itself dealt the fatal blow — do NOT make $attackerPokeName blame $pName as if $pName attacked $giverName directly"
+                        }
+                    }
+                    entity.killCredit is ServerPlayer -> {
+                        val creditPlayer = entity.killCredit as ServerPlayer
+                        responsiblePlayer = creditPlayer
+                        val pName = creditPlayer.name.string
+                        causeDescription = { giverName ->
+                            "$giverName died from ${source.msgId} right after being hurt or pushed by $pName"
+                        }
+                    }
+                    else -> {
+                        responsiblePlayer = null
+                        causeDescription = { giverName ->
+                            "$giverName died from ${source.msgId}"
+                        }
+                    }
+                }
+
+                if (responsiblePlayer != null) {
+                    println("[DEBUG] ${responsiblePlayer.name.string} causou a morte do quest giver $speciesName (${source.msgId})")
+                    adjustKarma(responsiblePlayer, speciesName, -3)
+                    adjustKillCount(responsiblePlayer, speciesName, 1)
+                }
+
+                for (quest in activeMatches) {
+                    val ownerUuidStr = quest.get("ownerUuid")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+                    val ownerUuid = runCatching { UUID.fromString(ownerUuidStr) }.getOrNull() ?: continue
+                    val oldGiverUuid = quest.get("giverUuid")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+                    val questType = quest.get("type")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+                    val giverName = entity.pokemon.nickname?.string?.takeIf { it.isNotBlank() }
+                        ?: CobblebrainWorldSave.getGiverNameFromQuest(quest)
+
+                    CobblebrainWorldSave.moveQuest(ownerUuidStr, oldGiverUuid, questType, "ABANDONED")
+
+                    val ownerPlayer = server?.playerList?.getPlayer(ownerUuid)
+                    ownerPlayer?.let { p ->
+                        syncQuests?.invoke(p)
+                        if (responsiblePlayer != null) {
+                            p.sendSystemMessage(
+                                Component.translatable("cobblebrain.quest.abandoned.giver_killed", giverName)
+                                    .withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
+                            )
+                            if (!OfflinePlayers.isOffline(p.uuid)) {
+                                val ativos = PokemonQuery.findActivePokemon(p)
+                                val reason = causeDescription(giverName)
+                                val prompt = buildPrompt(
+                                    p,
+                                    ativos,
+                                    "IMPORTANT: $reason! Because $giverName died before their $questType quest could be finished, the quest was cancelled. React naturally and accurately to who actually caused it."
+                                )
+                                isWaitingForQuestResponse[p.uuid] = true
+                                questResponseTimeout[p.uuid] = p.server?.tickCount?.toLong()?.plus(600) ?: 0L
+                                sendToPlayer?.invoke(p, prompt)
+                            }
+                        } else {
+                            p.sendSystemMessage(
+                                Component.translatable("cobblebrain.quest.abandoned.giver_died", giverName)
+                                    .withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD)
+                            )
+                        }
+                    }
+                }
+                return
+            }
+        }
+
+        // Standard non-quest player kill karma/count
+        val playerKiller = directAttacker as? ServerPlayer ?: return
+        println("[DEBUG] ${playerKiller.name.string} matou $speciesName")
+        adjustKarma(playerKiller, speciesName, -1)
+        adjustKillCount(playerKiller, speciesName, 1)
     }
 
     //fun ensureChatRunning() {
@@ -988,7 +1148,7 @@ object DialogueSystem {
             !PokemonQuery.isPokemonSleeping(p) &&
                 MemorySystem.loadPersonality(p.uuid.toString(), name).effectiveCanTalk
         }
-        val hasListeningNearby = worldCtx.nearbyPokemonEntities.any { entity ->
+        val hasListeningNearby = (worldCtx.nearbyPokemonEntities + worldCtx.nearbyPastureEntities).any { entity ->
             val p = entity.pokemon
             val name = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
             entity.isAlive &&
@@ -998,7 +1158,9 @@ object DialogueSystem {
                 !PokemonQuery.isPokemonSleeping(p) &&
                 MemorySystem.loadPersonality(p.uuid.toString(), name).effectiveCanTalk
         }
-        if (!hasListeningActive && !hasListeningNearby) {
+        val hasListeningSharedOther = isSharedMultiplayerDialogueActive(player) &&
+            selectSharedOtherTrainerPokemon(player, worldCtx.nearbyOtherPlayerPokemonEntities, text).isNotEmpty()
+        if (!hasListeningActive && !hasListeningNearby && !hasListeningSharedOther) {
             player.sendSystemMessage(
                 Component.literal("* ")
                     .append(Component.translatable("cobblebrain.dialogue.no_pokemon_heard"))
@@ -1008,14 +1170,15 @@ object DialogueSystem {
             return true
         }
 
-        // Automatic wild quest roll when player speaks
+        // Automatic wild quest roll when player speaks (strictly truly wild Pokémon, never pastured/other-player owned)
         var questPromptDirective: String? = null
         if (config.outputQuests) {
             val activeQuests = CobblebrainWorldSave.getActiveQuests(player)
             val hasActiveQuest = activeQuests.any { it.get("status")?.asString == "IN_PROGRESS" }
             if (!hasActiveQuest) {
-                if (worldCtx.nearbyPokemonEntities.isNotEmpty() && Random.nextDouble() <= config.wildQuestChance) {
-                    val giverEntity = worldCtx.nearbyPokemonEntities.random()
+                val trulyWildNearby = worldCtx.nearbyPokemonEntities.filter { isTrulyWildPokemonEntity(it) }
+                if (trulyWildNearby.isNotEmpty() && Random.nextDouble() <= config.wildQuestChance) {
+                    val giverEntity = trulyWildNearby.random()
                     val giverName = giverEntity.pokemon.nickname?.string ?: giverEntity.pokemon.species.name
                     val roll = Random.nextInt(4) // 0 = Advice, 1 = Item, 2 = Battle, 3 = Treasure
                     when (roll) {
@@ -1145,7 +1308,8 @@ object DialogueSystem {
         player: ServerPlayer,
         rawSpeakerName: String,
         activePokemons: List<Pokemon> = PokemonQuery.findActivePokemon(player),
-        nearbyWildEntities: List<PokemonEntity> = collectWorldContext(player).nearbyPokemonEntities
+        nearbyWildEntities: List<PokemonEntity> = collectWorldContext(player).nearbyPokemonEntities,
+        nearbyPastureEntities: List<PokemonEntity> = emptyList()
     ): Pokemon? {
         val clean = rawSpeakerName.replace(Regex("\\s*\\(.*?\\)"), "").trim()
         val (speciesPrefix, _) = if (clean.contains("_")) {
@@ -1166,15 +1330,27 @@ object DialogueSystem {
         // 1. Try active party Pokémon
         val activeSpeaker = activePokemons.firstOrNull { p ->
             (targetUuid != null && p.uuid == targetUuid) ||
-            p.species.name.equals(clean, ignoreCase = true) ||
-            p.species.resourceIdentifier.path.equals(clean, ignoreCase = true) ||
-            p.nickname?.string?.equals(clean, ignoreCase = true) == true ||
-            p.species.name.equals(speciesPrefix, ignoreCase = true) ||
-            p.species.resourceIdentifier.path.equals(speciesPrefix, ignoreCase = true)
+            (targetUuid == null && (
+                p.species.name.equals(clean, ignoreCase = true) ||
+                p.species.resourceIdentifier.path.equals(clean, ignoreCase = true) ||
+                p.nickname?.string?.equals(clean, ignoreCase = true) == true ||
+                p.species.name.equals(speciesPrefix, ignoreCase = true) ||
+                p.species.resourceIdentifier.path.equals(speciesPrefix, ignoreCase = true)
+            ))
         }
         if (activeSpeaker != null) return activeSpeaker
 
-        // 2. Try nearby wild Pokémon entities
+        // 2. Try nearby owned pasture Pokémon entities
+        if (nearbyPastureEntities.isNotEmpty()) {
+            val matchedPasture = if (targetUuid != null) {
+                nearbyPastureEntities.firstOrNull { it.pokemon.uuid == targetUuid || it.uuid == targetUuid }
+            } else {
+                extractSpeakerEntity(clean, nearbyPastureEntities)
+            }
+            if (matchedPasture != null) return matchedPasture.pokemon
+        }
+
+        // 3. Try nearby wild Pokémon entities
         val matchedWild = if (targetUuid != null) {
             nearbyWildEntities.firstOrNull { it.uuid == targetUuid || it.pokemon.uuid == targetUuid }
         } else {
@@ -1212,13 +1388,16 @@ object DialogueSystem {
 
                     // Try to resolve speaker by nickname OR species
                     val ativos = PokemonQuery.findActivePokemon(msg.player)
-                    val wildEntities = collectWorldContext(msg.player).nearbyPokemonEntities
+                    val worldCtx = collectWorldContext(msg.player)
+                    val wildEntities = worldCtx.nearbyPokemonEntities
+                    val pastureEntities = worldCtx.nearbyPastureEntities
                     val wilds = wildEntities.map { it.pokemon }
-                    val participantes = ativos + wilds
+                    val pastures = pastureEntities.map { it.pokemon }
+                    val participantes = ativos + pastures + wilds
 
                     val isPlayer = server.playerList.players.any { it.name.string.equals(rawName, ignoreCase = true) }
 
-                    val speaker = msg.speaker ?: extractSpeakerPokemon(msg.player, rawName, ativos, wildEntities) ?: run {
+                    val speaker = msg.speaker ?: extractSpeakerPokemon(msg.player, rawName, ativos, wildEntities, pastureEntities) ?: run {
                         val aliases = pokemonAliasMap[msg.player.uuid] ?: emptyMap()
 
                         // EXACT MATCH
@@ -1261,11 +1440,15 @@ object DialogueSystem {
                         return@forEach
                     }
 
-                    val cleanSpeakerName = cleanSpeakerDisplayName(rawName)
-                    val cosmeticText = if (text.contains(":") && cleanSpeakerName != rawName) {
-                        "$cleanSpeakerName: ${text.substringAfter(":")}"
-                    } else {
+                    val cosmeticText = if (msg.preserveDisplayName) {
                         text
+                    } else {
+                        val cleanSpeakerName = cleanSpeakerDisplayName(rawName)
+                        if (text.contains(":") && cleanSpeakerName != rawName) {
+                            "$cleanSpeakerName: ${text.substringAfter(":")}"
+                        } else {
+                            text
+                        }
                     }
 
                     if (config.dialogueInChat) {
@@ -1294,14 +1477,37 @@ object DialogueSystem {
                         }
 
                         player.sendSystemMessage(component)
+                        if (!isSystemMsg && !isError && msg.sharedRecipients.isNotEmpty()) {
+                            msg.sharedRecipients.forEach { recipientUuid ->
+                                val recipient = server.playerList.getPlayer(recipientUuid)
+                                if (recipient != null && recipient != player && recipient.isAlive && !recipient.isRemoved) {
+                                    recipient.sendSystemMessage(component)
+                                }
+                            }
+                        }
                     }
 
                     speaker?.let { pokemon ->
-                        val entity = pokemon.entity ?: wildEntities.firstOrNull { it.pokemon == pokemon || it.pokemon.uuid == pokemon.uuid }
-                        if (entity != null && vito.cobblebrain.sensors.isPokemonEntitySleeping(entity)) {
+                        val entity = pokemon.entity
+                            ?: pastureEntities.firstOrNull { it.pokemon == pokemon || it.pokemon.uuid == pokemon.uuid }
+                            ?: wildEntities.firstOrNull { it.pokemon == pokemon || it.pokemon.uuid == pokemon.uuid }
+                            ?: worldCtx.nearbyOtherPlayerPokemonEntities.firstOrNull { it.pokemon == pokemon || it.pokemon.uuid == pokemon.uuid }
+                        if (entity != null &&
+                            (pokemon.getOwnerUUID() == null || pokemon.getOwnerUUID() == msg.player.uuid) &&
+                            vito.cobblebrain.sensors.isPokemonEntitySleeping(entity)
+                        ) {
                             vito.cobblebrain.sensors.stopRestAndSleep(pokemon, entity, server)
                         }
-                        val resolvedTargetEntity = resolveTargetEntity(msg.player, msg.targetName, ativos, wildEntities)
+                        if (entity != null && isPasturedPokemonEntity(entity)) {
+                            markPastureParticipant(msg.player.uuid, pokemon.uuid, currentTick)
+                        }
+                        val resolvedTargetEntity = resolveTargetEntity(
+                            msg.player,
+                            msg.targetName,
+                            ativos,
+                            wildEntities + worldCtx.nearbyOtherPlayerPokemonEntities,
+                            pastureEntities
+                        )
                         if (pokemon.getOwnerUUID() == null && entity != null) {
                             activateWildAttention(entity, msg.player, currentTick, resolvedTargetEntity)
                         }
@@ -1313,22 +1519,24 @@ object DialogueSystem {
                             spawnEntitySpeechBubble(server, entity, bubbleText, 100)
                         }
 
-                        // Set social focus and spectators
-                        currentSpeaker = pokemon
-                        currentSpeakerTarget = resolvedTargetEntity
-                        if (resolvedTargetEntity != null && entity != null) {
+                        // Set social focus and spectators (per player)
+                        if (resolvedTargetEntity != null && entity != null && entity.level() == resolvedTargetEntity.level()) {
                             entity.lookControl.setLookAt(resolvedTargetEntity, 30f, 30f)
                             entity.lookAt(resolvedTargetEntity, 30f, 30f)
                         }
-                        speakerUntilTick = server.tickCount.toLong() + 100 // ~5s
-                        currentViewers.clear()
+                        val viewers = ativos.filter { other -> other != pokemon }
+                        socialGazeByPlayer[msg.player.uuid] = SocialGazeState(
+                            speaker = pokemon,
+                            target = resolvedTargetEntity,
+                            untilTick = server.tickCount.toLong() + 100, // ~5s
+                            viewers = viewers
+                        )
 
                         // Spectators: active Pokémon of the same player, excluding speaker
-                        ativos.filter { other -> other != pokemon }.forEach { other ->
-                            currentViewers.add(other)
+                        val speakerEntity = entity ?: pokemon.entity
+                        viewers.forEach { other ->
                             val otherEntity = other.entity
-                            val speakerEntity = entity ?: pokemon.entity
-                            if (otherEntity != null && speakerEntity != null) {
+                            if (otherEntity != null && speakerEntity != null && otherEntity.level() == speakerEntity.level()) {
                                 otherEntity.lookControl.setLookAt(
                                     speakerEntity.x,
                                     speakerEntity.eyeY,
@@ -1501,6 +1709,11 @@ object DialogueSystem {
     private val secondaryBubbleLevelMap = mutableMapOf<UUID, ServerLevel>() // standUuid -> ServerLevel dimension
     private val secondaryBubbleState = mutableMapOf<UUID, String>()          // pokemonEntityUuid -> stateKey (for change detection)
     val guaranteedCatchPokemon: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
+    private val guaranteedCatchByPokemonUuid: MutableMap<UUID, MutableSet<UUID>> = ConcurrentHashMap()
+
+    fun markGuaranteedCatchForCapture(pokemonUuid: UUID, playerUuid: UUID) {
+        guaranteedCatchByPokemonUuid.computeIfAbsent(pokemonUuid) { ConcurrentHashMap.newKeySet() }.add(playerUuid)
+    }
 
     fun getSecondaryBubblePos(entity: Entity): Vec3 {
         val yaw = (entity as? LivingEntity)?.yBodyRot ?: entity.yRot
@@ -1574,16 +1787,171 @@ object DialogueSystem {
         guaranteedCatchPokemon.remove(pokemonUuid)
     }
 
-    fun onPokemonCaptured(pokemon: Pokemon) {
-        discardSecondaryBubble(pokemon.uuid)
-        pokemon.entity?.uuid?.let {
+    fun onPokemonCaptured(pokemon: Pokemon, captor: ServerPlayer? = null) {
+        val pokemonUuid = pokemon.uuid
+        val entityUuid = pokemon.entity?.uuid
+        var matchedFollowerEntityUuid: UUID? = null
+
+        val followerIter = CobblebrainWorldSave.followers.entries.iterator()
+        while (followerIter.hasNext()) {
+            val entry = followerIter.next()
+            val followerEntity = entry.value.first
+            val goal = entry.value.third
+            if (followerEntity.pokemon.uuid == pokemonUuid || (entityUuid != null && followerEntity.uuid == entityUuid)) {
+                matchedFollowerEntityUuid = followerEntity.uuid
+                MobBridge.removeGoal?.invoke(followerEntity, goal)
+                followerEntity.navigation.stop()
+                followerIter.remove()
+                discardSecondaryBubble(followerEntity.uuid)
+                clearWildAttention(followerEntity.uuid)
+            }
+        }
+
+        discardSecondaryBubble(pokemonUuid)
+        entityUuid?.let {
             discardSecondaryBubble(it)
             clearWildAttention(it)
         }
-        clearWildAttention(pokemon.uuid)
+        clearWildAttention(pokemonUuid)
+
+        val candidateGiverIds = buildSet {
+            add(pokemonUuid.toString())
+            if (entityUuid != null) add(entityUuid.toString())
+            if (matchedFollowerEntityUuid != null) add(matchedFollowerEntityUuid.toString())
+        }
+
+        val questsRoot = CobblebrainWorldSave.data.getAsJsonObject("quests")
+        if (questsRoot != null) {
+            val matchingQuests = mutableListOf<JsonObject>()
+            val storyObj = questsRoot.get("active_story")?.takeIf { it.isJsonObject }?.asJsonObject
+            if (storyObj != null && storyObj.size() > 0) {
+                matchingQuests.add(storyObj)
+            }
+            questsRoot.get("active_secondary")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { el ->
+                if (el.isJsonObject) matchingQuests.add(el.asJsonObject)
+            }
+
+            val server = captor?.server ?: currentServer
+            val activeMatches = matchingQuests.filter { q ->
+                q.get("status")?.takeIf { it.isJsonPrimitive }?.asString == "IN_PROGRESS" &&
+                    (
+                        q.get("giverPokemonUuid")?.takeIf { it.isJsonPrimitive }?.asString in candidateGiverIds ||
+                            q.get("giverUuid")?.takeIf { it.isJsonPrimitive }?.asString in candidateGiverIds
+                    )
+            }
+
+            for (quest in activeMatches) {
+                val ownerUuidStr = quest.get("ownerUuid")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+                val ownerUuid = runCatching { UUID.fromString(ownerUuidStr) }.getOrNull() ?: continue
+                val oldGiverUuid = quest.get("giverUuid")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+                val questType = quest.get("type")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+                val ownerPlayer = server?.playerList?.getPlayer(ownerUuid) ?: captor?.takeIf { it.uuid == ownerUuid }
+                val giverName = pokemon.nickname?.string?.takeIf { it.isNotBlank() }
+                    ?: CobblebrainWorldSave.getGiverNameFromQuest(quest)
+
+                val wasConvincedByOwner =
+                    guaranteedCatchByPokemonUuid[pokemonUuid]?.contains(ownerUuid) == true ||
+                        pokemon.entity?.tags?.contains("cobblebrain:guaranteed_$ownerUuid") == true
+                val capturedByOwner = captor == null || captor.uuid == ownerUuid
+
+                if (wasConvincedByOwner && capturedByOwner) {
+                    if (questType == "ADVICE") {
+                        CobblebrainWorldSave.moveQuest(ownerUuidStr, oldGiverUuid, "ADVICE", "COMPLETED")
+                        ownerPlayer?.let { p ->
+                            p.sendSystemMessage(
+                                Component.translatable("cobblebrain.quest.advice_success", giverName)
+                                    .withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
+                            )
+                            adjustKarma(p, giverName, 5)
+                            giveReward(p, giverName, isAdvice = true)
+                            giveQuestXp(p, quest)
+                            syncQuests?.invoke(p)
+                            if (!OfflinePlayers.isOffline(p.uuid)) {
+                                val ativos = PokemonQuery.findActivePokemon(p)
+                                val prompt = buildPrompt(
+                                    p,
+                                    ativos,
+                                    "IMPORTANT: ${p.name.string} convinced $giverName to join their team and captured it, completing its ADVICE quest! React naturally to this happy resolution."
+                                )
+                                isWaitingForQuestResponse[p.uuid] = true
+                                questResponseTimeout[p.uuid] = p.server?.tickCount?.toLong()?.plus(600) ?: 0L
+                                sendToPlayer?.invoke(p, prompt)
+                            }
+                        }
+                    } else {
+                        quest.addProperty("giverCaptured", true)
+                        quest.addProperty("giverUuid", pokemonUuid.toString())
+                        quest.addProperty("giverPokemonUuid", pokemonUuid.toString())
+                        CobblebrainWorldSave.save()
+                        ownerPlayer?.let { p ->
+                            p.sendSystemMessage(
+                                Component.translatable("cobblebrain.quest.giver_joined_keeps_quest", giverName)
+                                    .withStyle(ChatFormatting.GREEN)
+                            )
+                            syncQuests?.invoke(p)
+                        }
+                    }
+                } else {
+                    CobblebrainWorldSave.moveQuest(ownerUuidStr, oldGiverUuid, questType, "ABANDONED")
+                    ownerPlayer?.let { p ->
+                        syncQuests?.invoke(p)
+                        p.sendSystemMessage(
+                            Component.translatable("cobblebrain.quest.abandoned.giver_captured", giverName)
+                                .withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD)
+                        )
+                        if (!OfflinePlayers.isOffline(p.uuid)) {
+                            val captorName = captor?.name?.string ?: p.name.string
+                            val ativos = PokemonQuery.findActivePokemon(p)
+                            val prompt = buildPrompt(
+                                p,
+                                ativos,
+                                "IMPORTANT: $captorName just captured $giverName in a Poké Ball before finishing their $questType quest, so the quest was cancelled! React naturally to what just happened."
+                            )
+                            isWaitingForQuestResponse[p.uuid] = true
+                            questResponseTimeout[p.uuid] = p.server?.tickCount?.toLong()?.plus(600) ?: 0L
+                            sendToPlayer?.invoke(p, prompt)
+                        }
+                    }
+                }
+            }
+        }
+
+        guaranteedCatchByPokemonUuid.remove(pokemonUuid)
     }
 
     fun tickSecondaryBubbles(server: MinecraftServer) {
+        val followerIter = CobblebrainWorldSave.followers.entries.iterator()
+        while (followerIter.hasNext()) {
+            val entry = followerIter.next()
+            val followerEntity = entry.value.first
+            val goal = entry.value.third
+            if (followerEntity.isRemoved || !followerEntity.isAlive || followerEntity.pokemon.getOwnerUUID() != null) {
+                MobBridge.removeGoal?.invoke(followerEntity, goal)
+                followerIter.remove()
+                discardSecondaryBubble(followerEntity.uuid)
+            }
+        }
+
+        if (server.tickCount % 100 == 0) {
+            for (player in server.playerList.players) {
+                val level = player.serverLevel()
+                val nearbyStands = level.getEntitiesOfClass(ArmorStand::class.java, player.boundingBox.inflate(48.0)) { stand ->
+                    stand.tags.contains("cobblebrain_secondary_bubble") || stand.tags.contains("cobblebrain_chat_bubble")
+                }
+                for (stand in nearbyStands) {
+                    val isSecondary = stand.tags.contains("cobblebrain_secondary_bubble")
+                    val tracked = if (isSecondary) {
+                        secondaryBubbleLevelMap.containsKey(stand.uuid)
+                    } else {
+                        bubbleLevelMap.containsKey(stand.uuid)
+                    }
+                    if (!tracked) {
+                        stand.discard()
+                    }
+                }
+            }
+        }
+
         if (!config.chatbubbles) {
             if (secondaryBubbleStands.isNotEmpty()) {
                 secondaryBubbleStands.keys.toList().forEach { discardSecondaryBubble(it) }
@@ -1794,6 +2162,16 @@ object DialogueSystem {
         )
     }
 
+    private fun findCapturedQuestGiver(player: ServerPlayer, questObj: JsonObject): Pokemon? {
+        if (questObj.get("giverCaptured")?.takeIf { it.isJsonPrimitive }?.asBoolean != true) return null
+        val targetIdStr = questObj.get("giverPokemonUuid")?.takeIf { it.isJsonPrimitive }?.asString
+            ?: questObj.get("giverUuid")?.takeIf { it.isJsonPrimitive }?.asString
+            ?: return null
+        val targetUuid = runCatching { UUID.fromString(targetIdStr) }.getOrNull() ?: return null
+        return PokemonQuery.getAllPokemon(player).firstOrNull { it.uuid == targetUuid }
+            ?: com.cobblemon.mod.common.Cobblemon.storage.getPC(player).firstOrNull { it.uuid == targetUuid }
+    }
+
     fun validateQuestGiversOnPlayerJoin(server: MinecraftServer, player: ServerPlayer) {
         val data = CobblebrainWorldSave.data
         if (!data.has("quests")) return
@@ -1817,6 +2195,12 @@ object DialogueSystem {
                 if (!questObj.has("status") || !questObj.has("ownerUuid") || !questObj.has("giverUuid")) continue
                 if (questObj.get("status").asString != "IN_PROGRESS") continue
                 if (questObj.get("ownerUuid").asString != player.uuid.toString()) continue
+
+                if (findCapturedQuestGiver(player, questObj) != null) {
+                    val giverName = CobblebrainWorldSave.getGiverNameFromQuest(questObj)
+                    player.sendSystemMessage(Component.translatable("cobblebrain.quest.still_active", giverName).withStyle(ChatFormatting.GREEN))
+                    continue
+                }
 
                 val giverUuid = try { UUID.fromString(questObj.get("giverUuid").asString) } catch (e: Exception) { continue }
                 val giverEntity = server.allLevels.firstNotNullOfOrNull { it.getEntity(giverUuid) }
@@ -1845,7 +2229,7 @@ object DialogueSystem {
             storyObj.has("ownerUuid") && storyObj.get("ownerUuid").asString == player.uuid.toString()) {
             val giverUuid = try { UUID.fromString(storyObj.get("giverUuid").asString) } catch (e: Exception) { null }
             val giverEntity = giverUuid?.let { id -> server.allLevels.firstNotNullOfOrNull { it.getEntity(id) } }
-            if (giverEntity !is PokemonEntity) {
+            if (giverEntity !is PokemonEntity && findCapturedQuestGiver(player, storyObj) == null) {
                 storyObj.addProperty("status", "ENF")
                 abandonedArray.add(storyObj)
                 questsRoot.add("active_story", JsonObject())
@@ -1878,9 +2262,11 @@ object DialogueSystem {
             val target = questObj.get("target")?.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
             val amount = questObj.get("amount")?.takeIf { it.isJsonPrimitive }?.asInt ?: return@forEach
 
-            val giverEntity = server.allLevels.firstNotNullOfOrNull { it.getEntity(giverUuid) } as? PokemonEntity ?: return@forEach
-            val level = giverEntity.level() as ServerLevel
             val player = server.playerList.getPlayer(ownerUuid) ?: return@forEach
+            val giverEntity = (server.allLevels.firstNotNullOfOrNull { it.getEntity(giverUuid) } as? PokemonEntity)
+                ?: findCapturedQuestGiver(player, questObj)?.entity
+                ?: return@forEach
+            val level = giverEntity.level() as ServerLevel
 
             val nearbyItems = level.getEntitiesOfClass(
                 ItemEntity::class.java,
@@ -2222,8 +2608,9 @@ object DialogueSystem {
                 val itemsStr = if (itemsList.isEmpty()) "nothing (it was empty!)" else itemsList.joinToString(", ")
                 
                 if (!OfflinePlayers.isOffline(player.uuid)) {
+                    bringQuestGiverNearPlayer(player, quest)
                     val ativos = PokemonQuery.findActivePokemon(player)
-                    val prompt = buildPrompt(player, ativos, "IMPORTANT: ${player.name.string} has successfully found the item storage! Inside, they found: $itemsStr. Talk about the items found and thank the player!")
+                    val prompt = buildPrompt(player, ativos, "IMPORTANT: ${player.name.string} has successfully found the item storage and completed $giverName's treasure quest! Inside, they found: $itemsStr. $giverName should talk about the items found and thank the player!")
                     isWaitingForQuestResponse[player.uuid] = true
                     questResponseTimeout[player.uuid] = level.server.tickCount.toLong() + 600
                     sendToPlayer?.invoke(player, prompt)
@@ -2343,6 +2730,7 @@ object DialogueSystem {
             
             // Completion Check
             if (newPoints >= 5) {
+                bringQuestGiverNearPlayer(player, quest)
                 player.sendSystemMessage(
                     Component.translatable("cobblebrain.quest.advice_success", giverName)
                         .withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
@@ -2360,15 +2748,13 @@ object DialogueSystem {
                 val prompt = buildPrompt(
                     player,
                     ativos,
-                    Component.translatable(
-                        "cobblebrain.prompt.advice_quest_success",
-                        giverName
-                    ).string
+                    "IMPORTANT: Advice Quest Success! $giverName is very happy with ${player.name.string}'s advice, thanks them, and concludes the quest."
                 )
                 isWaitingForQuestResponse[player.uuid] = true
                 questResponseTimeout[player.uuid] = player.server?.tickCount?.toLong()?.plus(600) ?: 0L
                 sendToPlayer?.invoke(player, prompt)
             } else if (newPoints <= -5) {
+                bringQuestGiverNearPlayer(player, quest)
                 player.sendSystemMessage(
                     Component.translatable("cobblebrain.quest.advice_failed", giverName)
                         .withStyle(ChatFormatting.RED, ChatFormatting.BOLD)
@@ -2384,10 +2770,7 @@ object DialogueSystem {
                 val prompt = buildPrompt(
                     player,
                     ativos,
-                    Component.translatable(
-                        "cobblebrain.prompt.advice_quest_failed",
-                        giverName
-                    ).string
+                    "IMPORTANT: Advice Quest Failed! $giverName was offended or unconvinced by ${player.name.string}'s advice and ends the quest."
                 )
                 isWaitingForQuestResponse[player.uuid] = true
                 questResponseTimeout[player.uuid] = player.server?.tickCount?.toLong()?.plus(600) ?: 0L
@@ -2395,6 +2778,7 @@ object DialogueSystem {
             }
             
             CobblebrainWorldSave.save()
+            syncQuests?.invoke(player)
         }
     }
 
@@ -2462,7 +2846,8 @@ object DialogueSystem {
         player: ServerPlayer,
         targetName: String?,
         activePokemons: List<Pokemon>,
-        nearbyWildEntities: List<PokemonEntity>
+        nearbyWildEntities: List<PokemonEntity>,
+        nearbyPastureEntities: List<PokemonEntity> = emptyList()
     ): LivingEntity? {
         if (targetName.isNullOrBlank()) return player
 
@@ -2487,10 +2872,11 @@ object DialogueSystem {
         }
         if (otherPlayer != null) return otherPlayer
 
-        val targetPartyPoke = extractSpeakerPokemon(player, clean, activePokemons, nearbyWildEntities)
+        val targetPartyPoke = extractSpeakerPokemon(player, clean, activePokemons, nearbyWildEntities, nearbyPastureEntities)
         if (targetPartyPoke?.entity != null) return targetPartyPoke.entity
 
-        val wildMatch = nearbyWildEntities.firstOrNull { entity ->
+        val allNearbyEntities = nearbyPastureEntities + nearbyWildEntities
+        val wildMatch = allNearbyEntities.firstOrNull { entity ->
             val p = entity.pokemon
             val eU4 = entity.uuid.toString().substring(0, 4)
             val pU4 = p.uuid.toString().substring(0, 4)
@@ -2682,38 +3068,39 @@ object DialogueSystem {
         }
     }
 
-    // Reapplies gaze every tick while focus lasts
+    // Reapplies gaze every tick while focus lasts (isolated per player)
     private fun maintainLookAt(server: MinecraftServer) {
         val now = server.tickCount.toLong()
-        val speakerEntity = currentSpeaker?.entity
-        if (speakerEntity == null || now > speakerUntilTick) {
-            // End focus
-            currentSpeaker = null
-            currentSpeakerTarget = null
-            currentViewers.clear()
-            return
-        }
+        val iterator = socialGazeByPlayer.entries.iterator()
+        while (iterator.hasNext()) {
+            val (_, state) = iterator.next()
+            val speakerEntity = state.speaker.entity
+            if (speakerEntity == null || !speakerEntity.isAlive || speakerEntity.isRemoved || now > state.untilTick) {
+                iterator.remove()
+                continue
+            }
 
-        val target = currentSpeakerTarget
-        if (target != null && target.isAlive) {
-            val dx = target.x - speakerEntity.x
-            val dz = target.z - speakerEntity.z
-            val angle = (toDegrees(atan2(dz, dx)) - 90).toFloat()
-            speakerEntity.yHeadRot = angle
-            speakerEntity.yHeadRotO = angle
-        }
+            val target = state.target
+            if (target != null && target.isAlive && target.level() == speakerEntity.level()) {
+                val dx = target.x - speakerEntity.x
+                val dz = target.z - speakerEntity.z
+                val angle = (toDegrees(atan2(dz, dx)) - 90).toFloat()
+                speakerEntity.yHeadRot = angle
+                speakerEntity.yHeadRotO = angle
+            }
 
-        currentViewers.forEach { viewer ->
-            val viewerEntity = viewer.entity ?: return@forEach
+            state.viewers.forEach { viewer ->
+                val viewerEntity = viewer.entity ?: return@forEach
+                if (!viewerEntity.isAlive || viewerEntity.level() != speakerEntity.level()) return@forEach
 
-            // Calculate angle between viewer and speaker
-            val dx = speakerEntity.x - viewerEntity.x
-            val dz = speakerEntity.z - viewerEntity.z
-            val angle = (toDegrees(atan2(dz, dx)) - 90).toFloat()
+                val dx = speakerEntity.x - viewerEntity.x
+                val dz = speakerEntity.z - viewerEntity.z
+                val angle = (toDegrees(atan2(dz, dx)) - 90).toFloat()
 
-            // Rotate head only, body remains free
-            viewerEntity.yHeadRot = angle
-            viewerEntity.yHeadRotO = angle
+                // Rotate head only, body remains free
+                viewerEntity.yHeadRot = angle
+                viewerEntity.yHeadRotO = angle
+            }
         }
     }
 
@@ -3055,7 +3442,8 @@ object DialogueSystem {
         activePokemon: List<Pokemon>,
         context: WorldContext,
         moreText: String,
-        forcedRelevantMemory: String?
+        forcedRelevantMemory: String?,
+        selectedPasturePokemon: List<Pokemon> = emptyList()
     ): String {
         val keywords = moreText.lowercase()
             .split(Regex("[^a-zA-Z0-9áéíóúâêîôûãõç\\-]+"))
@@ -3063,11 +3451,14 @@ object DialogueSystem {
             .toSet()
 
         val teamPokemon = activePokemon.filter { it.currentHealth > 0 && !PokemonQuery.isPokemonSleeping(it) }
+        val activeUuidSet = activePokemon.map { it.uuid }.toSet()
+        val pasturePokemon = selectedPasturePokemon.filter { it.currentHealth > 0 && !PokemonQuery.isPokemonSleeping(it) && it.uuid !in activeUuidSet }
+        val excludedUuids = activeUuidSet + pasturePokemon.map { it.uuid }.toSet()
         val nearbyPokemon = context.nearbyPokemonEntities
             .filter { !it.isSleeping && !PokemonQuery.isPokemonSleeping(it.pokemon) }
             .map { it.pokemon }
-            .filter { it.currentHealth > 0 && it.uuid !in activePokemon.map { a -> a.uuid } }
-        val participatingPokemon = (teamPokemon + nearbyPokemon).take(8)
+            .filter { it.currentHealth > 0 && it.uuid !in excludedUuids }
+        val participatingPokemon = (teamPokemon + pasturePokemon + nearbyPokemon).distinctBy { it.uuid }.take(10)
         val participantsUuids = participatingPokemon.map { it.uuid.toString() }.toSet()
 
         val pokemonCount = participatingPokemon.size.coerceAtLeast(1)
@@ -3281,7 +3672,7 @@ object DialogueSystem {
         nearbyPokemonEntities: List<PokemonEntity>,
         reverseAliases: Map<UUID, String>
     ): String? {
-        val maxDistance = 12.0
+        val maxDistance = PlayerNicknameManager.getInteractionRadius(player.uuid)
         val eyePos = player.eyePosition
         val lookVec = player.lookAngle
         val rayEnd = eyePos.add(lookVec.scale(maxDistance))
@@ -3301,6 +3692,7 @@ object DialogueSystem {
                 if (e.isAlive && !e.isRemoved && e.level() == player.level()) {
                     val name = reverseAliases[e.uuid]
                         ?: reverseAliases[e.pokemon.uuid]
+                        ?: e.pokemon.nickname?.string?.takeIf { it.isNotBlank() }
                         ?: e.pokemon.species.name
                     add(e to name)
                 }
@@ -3350,6 +3742,419 @@ object DialogueSystem {
             .forEach { result += it.second }
 
         return result.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    private fun selectPasturePokemonForPrompt(
+        player: ServerPlayer,
+        pastureEntities: List<PokemonEntity>,
+        playerMessage: String,
+        limit: Int = MAX_PASTURE_POKEMON_IN_PROMPT
+    ): List<PokemonEntity> {
+        val awake = pastureEntities.filter {
+            it.isAlive && !it.isRemoved && it.pokemon.currentHealth > 0 &&
+                !it.isSleeping && !PokemonQuery.isPokemonSleeping(it.pokemon)
+        }.distinctBy { it.pokemon.uuid }
+        if (awake.size <= limit) return awake
+
+        val selected = mutableListOf<PokemonEntity>()
+        val selectedUuids = mutableSetOf<UUID>()
+        fun tryAdd(e: PokemonEntity): Boolean {
+            if (selected.size >= limit) return false
+            if (selectedUuids.add(e.pokemon.uuid)) {
+                selected.add(e)
+                return true
+            }
+            return false
+        }
+
+        // Tier 1: Mentioned by nickname, species, or 4-char UUID prefix in player message
+        val msgLower = playerMessage.lowercase()
+        if (msgLower.isNotBlank()) {
+            val tokens = msgLower.split(Regex("[^a-z0-9áéíóúâêîôûãõç]+")).filter { it.length >= 2 }.toSet()
+            awake.filter { e ->
+                val p = e.pokemon
+                val nick = p.nickname?.string?.trim()?.lowercase()
+                val spName = p.species.name.lowercase()
+                val spPath = p.species.resourceIdentifier.path.lowercase()
+                val pU4 = p.uuid.toString().substring(0, 4).lowercase()
+                val eU4 = e.uuid.toString().substring(0, 4).lowercase()
+                (nick != null && nick.isNotEmpty() && (nick in tokens || msgLower.contains(nick))) ||
+                    spName in tokens || spPath in tokens || pU4 in tokens || eU4 in tokens
+            }.forEach { tryAdd(it) }
+        }
+        if (selected.size >= limit) return selected
+
+        // Tier 2: Player looking directly at or within ~20° cone
+        val maxDistance = PlayerNicknameManager.getInteractionRadius(player.uuid)
+        val eyePos = player.eyePosition
+        val lookVec = player.lookAngle
+        val rayEnd = eyePos.add(lookVec.scale(maxDistance))
+        val directHits = mutableListOf<Pair<PokemonEntity, Double>>()
+        val coneHits = mutableListOf<Pair<PokemonEntity, Double>>()
+        for (e in awake) {
+            if (e.pokemon.uuid in selectedUuids) continue
+            val center = e.boundingBox.center
+            if (eyePos.distanceToSqr(center) > maxDistance * maxDistance) continue
+            if (!player.hasLineOfSight(e)) continue
+            val hit = e.boundingBox.inflate(0.35).clip(eyePos, rayEnd)
+            if (hit.isPresent) {
+                directHits.add(e to eyePos.distanceToSqr(hit.get()))
+            } else {
+                val toEntity = center.subtract(eyePos)
+                if (toEntity.lengthSqr() > 1e-6) {
+                    val dot = lookVec.dot(toEntity.normalize())
+                    if (dot > 0.94) coneHits.add(e to dot)
+                }
+            }
+        }
+        directHits.sortedBy { it.second }.forEach { tryAdd(it.first) }
+        coneHits.sortedByDescending { it.second }.forEach { tryAdd(it.first) }
+        if (selected.size >= limit) return selected
+
+        // Tier 3: Recent conversation continuity
+        val nowTick = player.server.tickCount.toLong()
+        val recentMap = recentPastureParticipants[player.uuid]
+        if (recentMap != null && recentMap.isNotEmpty()) {
+            recentMap.entries.removeIf { it.value <= nowTick }
+            awake.filter { it.pokemon.uuid !in selectedUuids && recentMap.containsKey(it.pokemon.uuid) }
+                .sortedByDescending { recentMap[it.pokemon.uuid] ?: 0L }
+                .forEach { tryAdd(it) }
+        }
+        if (selected.size >= limit) return selected
+
+        // Tier 4: Species diversity round-robin ordered by distance (prevents one herd from crowding out others)
+        val remaining = awake.filter { it.pokemon.uuid !in selectedUuids }
+        val bySpecies = remaining.groupBy { it.pokemon.species.resourceIdentifier.path }
+            .values
+            .map { group -> group.sortedBy { it.distanceTo(player) } }
+        var round = 0
+        while (selected.size < limit) {
+            val roundCandidates = bySpecies.mapNotNull { it.getOrNull(round) }
+                .sortedBy { it.distanceTo(player) }
+            if (roundCandidates.isEmpty()) break
+            for (e in roundCandidates) {
+                tryAdd(e)
+                if (selected.size >= limit) break
+            }
+            round++
+        }
+        return selected
+    }
+
+    private fun registerPastureAliases(
+        player: ServerPlayer,
+        activePokemon: List<Pokemon>,
+        selectedPastureEntities: List<PokemonEntity>
+    ) {
+        if (selectedPastureEntities.isEmpty()) return
+        val aliasMap = pokemonAliasMap.getOrPut(player.uuid) { mutableMapOf() }
+        val reverseMap = reversePokemonAliasMap.getOrPut(player.uuid) { mutableMapOf() }
+
+        val activeBaseNames = activePokemon.map { p ->
+            (p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.resourceIdentifier.path)
+                .replaceFirstChar { it.uppercase() }
+                .lowercase()
+        }.toSet()
+
+        val pastureNameCounts = selectedPastureEntities.groupingBy { e ->
+            (e.pokemon.nickname?.string?.takeIf { it.isNotBlank() } ?: e.pokemon.species.resourceIdentifier.path)
+                .replaceFirstChar { it.uppercase() }
+                .lowercase()
+        }.eachCount()
+
+        selectedPastureEntities.forEach { entity ->
+            val poke = entity.pokemon
+            val rawName = poke.nickname?.string?.takeIf { it.isNotBlank() } ?: poke.species.resourceIdentifier.path
+            val baseName = rawName.replaceFirstChar { it.uppercase() }
+            val pUuid4 = poke.uuid.toString().substring(0, 4)
+            val eUuid4 = entity.uuid.toString().substring(0, 4)
+            val isDuplicate = baseName.lowercase() in activeBaseNames || (pastureNameCounts[baseName.lowercase()] ?: 0) > 1
+
+            val promptName = if (isDuplicate) "${baseName}_$pUuid4" else baseName
+            aliasMap["${baseName}_$pUuid4"] = poke.uuid
+            aliasMap["${baseName}_$eUuid4"] = poke.uuid
+            if (!isDuplicate) {
+                aliasMap.putIfAbsent(baseName, poke.uuid)
+            }
+            reverseMap[poke.uuid] = promptName
+            reverseMap[entity.uuid] = promptName
+        }
+    }
+
+    private fun appendPasturePokemonPromptSection(
+        sb: StringBuilder,
+        player: ServerPlayer,
+        selectedPastureEntities: List<PokemonEntity>
+    ): Boolean {
+        if (selectedPastureEntities.isEmpty()) return false
+        val reverseAliases = reversePokemonAliasMap[player.uuid] ?: emptyMap()
+        val clientConf = try { vito.cobblebrain.config.ClientConfigHandler.clientConfig } catch (_: Throwable) { null }
+        var hasTalkRestriction = false
+
+        sb.appendLine("[PASTURE POKEMON]")
+        sb.appendLine("(Owned Pokémon staying in your nearby Pasture Block — they can talk and bond with you, but CANNOT execute # actions or leave the pasture.)")
+        selectedPastureEntities.forEach { entity ->
+            val p = entity.pokemon
+            val rawBaseName = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
+            val displayName = reverseAliases[p.uuid] ?: rawBaseName
+
+            val parts = mutableListOf<String>()
+            parts += "Name: $displayName"
+            if (p.nickname != null) {
+                parts += "Species: ${p.species.name}"
+            }
+            parts += p.types.joinToString("/") { it.name }
+            parts += p.gender.toString()
+            formatPokemonStatus(p)?.let { parts += "Status: $it" }
+            parts += "Lvl${p.level}"
+            if (clientConf?.showHunger == true) {
+                val fullnessPercent = ((p.currentFullness.toFloat() / p.getMaxFullness().toFloat()) * 100f).toInt()
+                val hungerState = when {
+                    fullnessPercent < 10 -> "very hungry"
+                    fullnessPercent <= 30 -> "hungry"
+                    fullnessPercent <= 50 -> "normal"
+                    fullnessPercent <= 80 -> "satisfied"
+                    else -> "completely full"
+                }
+                parts += "$hungerState ($fullnessPercent%)"
+            }
+            parts += "Nature: ${p.effectiveNature.name.path}"
+            val friendshipPercent = ((p.friendship.toFloat() / config.maxFriendship.toFloat()) * 100).toInt()
+            parts += "Friendship: $friendshipPercent%"
+            parts += "In Pasture"
+            sb.appendLine(parts.joinToString(" | "))
+
+            val personality = MemorySystem.loadPersonality(p.uuid.toString(), rawBaseName)
+            val personalityParts = mutableListOf<String>()
+            if (personality.about.isNotBlank()) personalityParts += "About: ${personality.about}"
+            if (personality.traits.isNotEmpty()) personalityParts += "Traits: ${personality.traits.joinToString(", ")}"
+            if (personality.quirks.isNotEmpty()) personalityParts += "Quirks: ${personality.quirks.joinToString(", ")}"
+            if (personality.likes.isNotEmpty()) personalityParts += "Likes: ${personality.likes.joinToString(", ")}"
+            if (personality.dislikes.isNotEmpty()) personalityParts += "Dislikes: ${personality.dislikes.joinToString(", ")}"
+            if (personalityParts.isNotEmpty()) {
+                sb.appendLine(personalityParts.joinToString(" | "))
+            }
+
+            val restrictions = mutableListOf("Cannot execute actions (In Pasture — dialogue only)")
+            if (!personality.effectiveCanTalk) {
+                hasTalkRestriction = true
+                restrictions += "Cannot talk (Must remain silent; do NOT generate speech or spoken dialogue for this Pokémon)"
+            }
+            if (!personality.effectiveCanUpdatePersonality) {
+                restrictions += "Cannot alter personality (Personality/traits/quirks are locked)"
+            }
+            sb.appendLine("Restrictions: ${restrictions.joinToString(" | ")}")
+        }
+        sb.appendLine()
+        return hasTalkRestriction
+    }
+
+    private fun selectSharedOtherTrainerPokemon(
+        speaker: ServerPlayer,
+        otherEntities: List<PokemonEntity>,
+        playerMessage: String,
+        maxPokemon: Int = 6,
+        maxTrainers: Int = 3
+    ): List<PokemonEntity> {
+        if (!isSharedMultiplayerDialogueActive(speaker) || otherEntities.isEmpty()) return emptyList()
+
+        val eligible = otherEntities.filter { entity ->
+            if (isPasturedPokemonEntity(entity)) return@filter false
+            val p = entity.pokemon
+            if (!entity.isAlive || entity.isRemoved || p.currentHealth <= 0 ||
+                entity.isSleeping || PokemonQuery.isPokemonSleeping(p)
+            ) return@filter false
+
+            val ownerUuid = p.getOwnerUUID() ?: return@filter false
+            if (ownerUuid == speaker.uuid) return@filter false
+            val owner = speaker.server.playerList.getPlayer(ownerUuid) ?: return@filter false
+            if (!owner.isAlive || owner.level() != speaker.level()) return@filter false
+
+            val listenDist = PlayerNicknameManager.getChatListenDistance(owner.uuid)
+            if (listenDist <= 0 || owner.distanceTo(speaker) > listenDist.toDouble()) return@filter false
+
+            val baseName = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
+            MemorySystem.loadPersonality(p.uuid.toString(), baseName).effectiveCanTalk
+        }.distinctBy { it.pokemon.uuid }
+
+        if (eligible.isEmpty()) return emptyList()
+
+        val selected = mutableListOf<PokemonEntity>()
+        val selectedUuids = mutableSetOf<UUID>()
+        val selectedTrainers = mutableSetOf<UUID>()
+
+        fun tryAdd(e: PokemonEntity): Boolean {
+            if (selected.size >= maxPokemon) return false
+            val ownerUuid = e.pokemon.getOwnerUUID() ?: return false
+            if (ownerUuid !in selectedTrainers && selectedTrainers.size >= maxTrainers) return false
+            if (selectedUuids.add(e.pokemon.uuid)) {
+                selectedTrainers.add(ownerUuid)
+                selected.add(e)
+                return true
+            }
+            return false
+        }
+
+        // Tier 1: Mentioned by Pokémon name/species or trainer name/nickname
+        val msgLower = playerMessage.lowercase()
+        if (msgLower.isNotBlank()) {
+            val tokens = msgLower.split(Regex("[^a-z0-9áéíóúâêîôûãõç]+")).filter { it.length >= 2 }.toSet()
+            eligible.filter { e ->
+                val p = e.pokemon
+                val nick = p.nickname?.string?.trim()?.lowercase()
+                val spName = p.species.name.lowercase()
+                val spPath = p.species.resourceIdentifier.path.lowercase()
+                val owner = p.getOwnerUUID()?.let { speaker.server.playerList.getPlayer(it) }
+                val ownerIgn = owner?.name?.string?.lowercase()
+                val ownerPref = owner?.let { PlayerNicknameManager.get(it.uuid, it.name.string).lowercase() }
+                (nick != null && nick.isNotEmpty() && (nick in tokens || msgLower.contains(nick))) ||
+                    spName in tokens || spPath in tokens ||
+                    (ownerIgn != null && ownerIgn in tokens) ||
+                    (ownerPref != null && ownerPref in tokens)
+            }.sortedBy { it.distanceTo(speaker) }.forEach { tryAdd(it) }
+        }
+        if (selected.size >= maxPokemon) return selected
+
+        // Tier 2: Speaker looking directly at or within ~20° cone
+        val maxDistance = PlayerNicknameManager.getInteractionRadius(speaker.uuid)
+        val eyePos = speaker.eyePosition
+        val lookVec = speaker.lookAngle
+        val rayEnd = eyePos.add(lookVec.scale(maxDistance))
+        val directHits = mutableListOf<Pair<PokemonEntity, Double>>()
+        val coneHits = mutableListOf<Pair<PokemonEntity, Double>>()
+        for (e in eligible) {
+            if (e.pokemon.uuid in selectedUuids) continue
+            val center = e.boundingBox.center
+            if (eyePos.distanceToSqr(center) > maxDistance * maxDistance) continue
+            if (!speaker.hasLineOfSight(e)) continue
+            val hit = e.boundingBox.inflate(0.35).clip(eyePos, rayEnd)
+            if (hit.isPresent) {
+                directHits.add(e to eyePos.distanceToSqr(hit.get()))
+            } else {
+                val toEntity = center.subtract(eyePos)
+                if (toEntity.lengthSqr() > 1e-6) {
+                    val dot = lookVec.dot(toEntity.normalize())
+                    if (dot > 0.94) coneHits.add(e to dot)
+                }
+            }
+        }
+        directHits.sortedBy { it.second }.forEach { tryAdd(it.first) }
+        coneHits.sortedByDescending { it.second }.forEach { tryAdd(it.first) }
+        if (selected.size >= maxPokemon) return selected
+
+        // Tier 3: Round-robin across trainers ordered by distance (fair representation with 2-3+ trainers)
+        val remaining = eligible.filter { it.pokemon.uuid !in selectedUuids }
+        val byTrainer = remaining.groupBy { it.pokemon.getOwnerUUID() }
+            .values
+            .map { group -> group.sortedBy { it.distanceTo(speaker) } }
+        var round = 0
+        while (selected.size < maxPokemon) {
+            val roundCandidates = byTrainer.mapNotNull { it.getOrNull(round) }
+                .sortedBy { it.distanceTo(speaker) }
+            if (roundCandidates.isEmpty()) break
+            for (e in roundCandidates) {
+                tryAdd(e)
+                if (selected.size >= maxPokemon) break
+            }
+            round++
+        }
+        return selected
+    }
+
+    private fun registerSharedOtherTrainerAliases(
+        speaker: ServerPlayer,
+        activePokemon: List<Pokemon>,
+        selectedPastureEntities: List<PokemonEntity>,
+        sharedOtherEntities: List<PokemonEntity>
+    ): Map<UUID, String> {
+        if (sharedOtherEntities.isEmpty()) return emptyMap()
+        val aliasMap = pokemonAliasMap.getOrPut(speaker.uuid) { mutableMapOf() }
+        val reverseMap = reversePokemonAliasMap.getOrPut(speaker.uuid) { mutableMapOf() }
+        val assigned = mutableMapOf<UUID, String>()
+
+        val takenBaseNames = (activePokemon.map { p ->
+            (p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.resourceIdentifier.path)
+                .replaceFirstChar { it.uppercase() }.lowercase()
+        } + selectedPastureEntities.map { e ->
+            (e.pokemon.nickname?.string?.takeIf { it.isNotBlank() } ?: e.pokemon.species.resourceIdentifier.path)
+                .replaceFirstChar { it.uppercase() }.lowercase()
+        }).toSet()
+
+        val sharedNameCounts = sharedOtherEntities.groupingBy { e ->
+            (e.pokemon.nickname?.string?.takeIf { it.isNotBlank() } ?: e.pokemon.species.resourceIdentifier.path)
+                .replaceFirstChar { it.uppercase() }.lowercase()
+        }.eachCount()
+
+        sharedOtherEntities.forEach { entity ->
+            val poke = entity.pokemon
+            val rawName = poke.nickname?.string?.takeIf { it.isNotBlank() } ?: poke.species.resourceIdentifier.path
+            val baseName = rawName.replaceFirstChar { it.uppercase() }
+            val pUuid4 = poke.uuid.toString().substring(0, 4)
+            val eUuid4 = entity.uuid.toString().substring(0, 4)
+            val isDuplicate = baseName.lowercase() in takenBaseNames || (sharedNameCounts[baseName.lowercase()] ?: 0) > 1
+
+            val promptName = if (isDuplicate) "${baseName}_$pUuid4" else baseName
+            aliasMap["${baseName}_$pUuid4"] = poke.uuid
+            aliasMap["${baseName}_$eUuid4"] = poke.uuid
+            if (!isDuplicate) {
+                aliasMap.putIfAbsent(baseName, poke.uuid)
+            }
+            reverseMap[poke.uuid] = promptName
+            reverseMap[entity.uuid] = promptName
+            assigned[poke.uuid] = promptName
+        }
+        return assigned
+    }
+
+    private fun appendSharedOtherTrainerPokemonSection(
+        sb: StringBuilder,
+        speaker: ServerPlayer,
+        sharedOtherEntities: List<PokemonEntity>
+    ) {
+        if (sharedOtherEntities.isEmpty()) return
+        val reverseAliases = reversePokemonAliasMap[speaker.uuid] ?: emptyMap()
+        val speakerPreferred = PlayerNicknameManager.get(speaker.uuid, speaker.name.string)
+
+        sb.appendLine("[OTHER TRAINERS' ACTIVE POKEMON]")
+        sb.appendLine("(Shared multiplayer dialogue: these active Pokémon belong to other nearby trainers. They CAN speak and interact in dialogue alongside your team, but CANNOT execute # actions. Note: [ABOUT THE PLAYER] describes ONLY $speakerPreferred, NOT these other trainers.)")
+        sharedOtherEntities.forEach { entity ->
+            val p = entity.pokemon
+            val rawBaseName = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
+            val displayName = reverseAliases[p.uuid] ?: rawBaseName
+            val ownerPlayer = p.getOwnerUUID()?.let { speaker.server.playerList.getPlayer(it) }
+            val ownerName = ownerPlayer?.let { PlayerNicknameManager.get(it.uuid, it.name.string) } ?: "another trainer"
+
+            val parts = mutableListOf<String>()
+            parts += "Name: $displayName"
+            if (p.nickname != null) {
+                parts += "Species: ${p.species.name}"
+            }
+            parts += "Owner: $ownerName"
+            parts += p.types.joinToString("/") { it.name }
+            parts += p.gender.toString()
+            formatPokemonStatus(p)?.let { parts += "Status: $it" }
+            parts += "Lvl${p.level}"
+            parts += "Nature: ${p.effectiveNature.name.path}"
+            val friendshipPercent = ((p.friendship.toFloat() / config.maxFriendship.toFloat()) * 100).toInt()
+            parts += "Friendship with $ownerName: $friendshipPercent%"
+            sb.appendLine(parts.joinToString(" | "))
+
+            val personality = MemorySystem.loadPersonality(p.uuid.toString(), rawBaseName)
+            val personalityParts = mutableListOf<String>()
+            if (personality.about.isNotBlank()) {
+                val safeAbout = personality.about.replace(Regex("\\s+"), " ").trim().take(240)
+                personalityParts += "About: $safeAbout"
+            }
+            if (personality.traits.isNotEmpty()) personalityParts += "Traits: ${personality.traits.joinToString(", ")}"
+            if (personality.quirks.isNotEmpty()) personalityParts += "Quirks: ${personality.quirks.joinToString(", ")}"
+            if (personality.likes.isNotEmpty()) personalityParts += "Likes: ${personality.likes.joinToString(", ")}"
+            if (personality.dislikes.isNotEmpty()) personalityParts += "Dislikes: ${personality.dislikes.joinToString(", ")}"
+            if (personalityParts.isNotEmpty()) {
+                sb.appendLine(personalityParts.joinToString(" | "))
+            }
+            sb.appendLine("Restrictions: Cannot execute actions (belongs to $ownerName)")
+        }
+        sb.appendLine()
     }
 
     fun buildForegroundPrompt(
@@ -3417,7 +4222,41 @@ object DialogueSystem {
             reversePokemonAliasMap[player.uuid]?.put(entity.uuid, wildNameEntity)
         }
 
-        val nearbyPlayers = player.server.playerList.players
+        val selectedPastureEntities = selectPasturePokemonForPrompt(player, context.nearbyPastureEntities, moreText)
+        val selectedPasturePokemon = selectedPastureEntities.map { it.pokemon }
+        registerPastureAliases(player, activePokemon, selectedPastureEntities)
+
+        val sharedOtherEntities = if (isSharedMultiplayerDialogueActive(player)) {
+            selectSharedOtherTrainerPokemon(player, context.nearbyOtherPlayerPokemonEntities, moreText)
+        } else {
+            emptyList()
+        }
+        val sharedOtherAliases = registerSharedOtherTrainerAliases(player, activePokemon, selectedPastureEntities, sharedOtherEntities)
+        if (sharedOtherEntities.isNotEmpty()) {
+            val byOwner = sharedOtherEntities
+                .groupBy { it.pokemon.getOwnerUUID() }
+                .filterKeys { it != null }
+                .mapKeys { it.key!! }
+                .mapValues { entry -> entry.value.map { it.pokemon } }
+            activeSharedDialogues[player.uuid] = SharedDialogueContext(
+                speakerUuid = player.uuid,
+                listenerUuids = byOwner.keys,
+                includedPokemonByOwner = byOwner,
+                aliasesByPokemonUuid = sharedOtherAliases,
+                createdTick = player.server.tickCount.toLong()
+            )
+        } else {
+            activeSharedDialogues.remove(player.uuid)
+        }
+
+        val playerIdRadius = maxOf(
+            32.0,
+            PlayerNicknameManager.getChatListenDistance(player.uuid).toDouble(),
+            PlayerNicknameManager.getInteractionRadius(player.uuid)
+        )
+        val nearbyPlayers = player.server.playerList.players.filter {
+            it == player || (it.level() == player.level() && it.distanceTo(player) <= playerIdRadius)
+        }
 
         fun compactId(id: String?): String {
             if (id == null) return "unknown"
@@ -3465,7 +4304,7 @@ object DialogueSystem {
 
             // Compute memories first so we know if this is an AI memory retrieval pre-pass (don't consume one-shot events on pre-pass)
             val memorySection = if (recommendedTopics == null) {
-                buildMemoryPromptSection(player, activePokemon, context, moreText, forcedRelevantMemory)
+                buildMemoryPromptSection(player, activePokemon, context, moreText, forcedRelevantMemory, selectedPasturePokemon)
             } else ""
             val isMemoryRetrievalPass = memorySection.contains("[CANDIDATE_MEMORIES]")
 
@@ -3550,8 +4389,8 @@ object DialogueSystem {
             var hasTalkOrActionRestriction = false
             appendLine("[ACTIVE POKEMON]")
             if (activePokemon.isEmpty()) {
-                if (context.nearbyPokemonEntities.isNotEmpty()) {
-                    appendLine("No party Pokémon are currently active, but nearby wild Pokémon listed below can still respond.")
+                if (selectedPastureEntities.isNotEmpty() || sharedOtherEntities.isNotEmpty() || context.nearbyPokemonEntities.isNotEmpty()) {
+                    appendLine("No party Pokémon are currently active, but other Pokémon listed below can still respond.")
                 } else {
                     appendLine("No party Pokémon are currently active, so none will participate in the dialogue.")
                 }
@@ -3667,6 +4506,12 @@ object DialogueSystem {
             }
             appendLine()
 
+            if (appendPasturePokemonPromptSection(this, player, selectedPastureEntities)) {
+                hasTalkOrActionRestriction = true
+            }
+
+            appendSharedOtherTrainerPokemonSection(this, player, sharedOtherEntities)
+
             // Nearby Pokemon
             appendLine("[NEARBY POKEMON]")
             if (context.nearbyPokemon.takeIfUseful() != null) {
@@ -3675,6 +4520,29 @@ object DialogueSystem {
                 appendLine("No nearby wild Pokémon are present, so none will participate in the dialogue.")
             }
             appendLine()
+
+            val sharedOtherUuidSet = sharedOtherEntities.map { it.pokemon.uuid }.toSet()
+            val nonSharedOtherEntities = context.nearbyOtherPlayerPokemonEntities.filter { it.pokemon.uuid !in sharedOtherUuidSet }
+            if (nonSharedOtherEntities.isNotEmpty()) {
+                val nonSharedSummary = nonSharedOtherEntities.take(8).joinToString(", ") { entity ->
+                    val poke = entity.pokemon
+                    val rawName = poke.nickname?.string?.takeIf { it.isNotBlank() } ?: poke.species.resourceIdentifier.path
+                    val dName = rawName.replaceFirstChar { it.uppercase() }
+                    val ownerUuid = poke.getOwnerUUID() ?: entity.tethering?.playerId
+                    val ownerPlayer = ownerUuid?.let { player.server.playerList.getPlayer(it) }
+                    val ownerName = when {
+                        ownerPlayer != null -> PlayerNicknameManager.get(ownerPlayer.uuid, ownerPlayer.name.string)
+                        !entity.tethering?.playerName.isNullOrBlank() -> entity.tethering!!.playerName
+                        else -> "another trainer"
+                    }
+                    val locSuffix = if (isPasturedPokemonEntity(entity)) ", in pasture" else ""
+                    "$dName (belongs to $ownerName$locSuffix)"
+                }
+                appendLine("[OTHER TRAINERS' POKEMON]")
+                appendLine("(Informational context only — these Pokémon belong to other trainers and are controlled separately. Do NOT generate dialogue, speech, or # actions for them; your Pokémon may only observe or comment on them:)")
+                appendLine(nonSharedSummary)
+                appendLine()
+            }
 
             // World Context (Skipped in spontaneous dialogue to avoid redundancy with [RECOMMENDED TOPICS])
             if (recommendedTopics == null) {
@@ -3725,7 +4593,7 @@ object DialogueSystem {
                     findLookedAtPokemonName(
                         player,
                         activePokemon,
-                        context.nearbyPokemonEntities,
+                        context.nearbyPokemonEntities + selectedPastureEntities + context.nearbyOtherPlayerPokemonEntities,
                         reversePokemonAliasMap[player.uuid] ?: emptyMap()
                     )?.let {
                         playerParts += "Looking at: $it"
@@ -3843,8 +4711,10 @@ object DialogueSystem {
                 appendLine("Format: &START_QUEST:<PokemonName>:<TYPE> (types: ITEM, BATTLE, TREASURE, ADVICE)")
                 appendLine()
             }
+            val hasAdviceScoring = activeQuests.isNotEmpty() && config.outputQuests && "QUEST" in flags &&
+                activeQuests.any { it.get("type")?.asString == "ADVICE" }
             if (activeQuests.isNotEmpty() && config.outputQuests && "QUEST" in flags) {
-                if (activeQuests.any { it.get("type")?.asString == "ADVICE" }) {
+                if (hasAdviceScoring) {
                     allowedTagList += "#SCORE:"
                 }
                 appendLine("[ACTIVE QUESTS]")
@@ -3995,7 +4865,7 @@ object DialogueSystem {
 
             // Guaranteed Catch: Only append if [FLAG: CATCH] is present AND wild Pokémon are actually nearby in dialogue range
             val nearbyWildInDialogue = collectWorldContext(player).nearbyPokemonEntities.filter {
-                it.pokemon.getOwnerUUID() == null && it.isAlive && !it.isRemoved
+                isTrulyWildPokemonEntity(it) && it.isAlive && !it.isRemoved
             }
             val includeCatch = config.outputGuaranteedCatch && "CATCH" in flags && nearbyWildInDialogue.isNotEmpty()
             if (includeCatch) {
@@ -4053,6 +4923,9 @@ object DialogueSystem {
             }
             if (config.outputMemories.equals("HIGH", ignoreCase = true) || (!config.outputMemories.equals("OFF", ignoreCase = true) && "MEMORY" in flags)) {
                 appendLine("- Mandatory: &MEMORY: must be generated for this interaction.")
+            }
+            if (hasAdviceScoring) {
+                appendLine("- Mandatory: #SCORE:+X or #SCORE:-X (integer from -3 to +3) MUST be generated to evaluate the player's advice for the active ADVICE quest.")
             }
         }.trim()
     }
@@ -4136,7 +5009,19 @@ object DialogueSystem {
             reversePokemonAliasMap[player.uuid]?.put(entity.uuid, wildNameEntity)
         }
 
-        val nearbyPlayers = player.server.playerList.players
+        val selectedPastureEntities = selectPasturePokemonForPrompt(player, context.nearbyPastureEntities, moreText)
+        val selectedPasturePokemon = selectedPastureEntities.map { it.pokemon }
+        registerPastureAliases(player, activePokemon, selectedPastureEntities)
+        activeSharedDialogues.remove(player.uuid)
+
+        val playerIdRadius = maxOf(
+            32.0,
+            PlayerNicknameManager.getChatListenDistance(player.uuid).toDouble(),
+            PlayerNicknameManager.getInteractionRadius(player.uuid)
+        )
+        val nearbyPlayers = player.server.playerList.players.filter {
+            it == player || (it.level() == player.level() && it.distanceTo(player) <= playerIdRadius)
+        }
         // --- RETRIEVAL AND MEMORIES LOGIC ---
         val keywords = moreText.lowercase()
             .split(Regex("[^a-zA-Z0-9áéíóúâêîôûãõç\\-]+"))
@@ -4144,11 +5029,12 @@ object DialogueSystem {
             .toSet()
 
         val teamPokemon = activePokemon.filter { it.currentHealth > 0 && !PokemonQuery.isPokemonSleeping(it) }
+        val pastureUuids = selectedPasturePokemon.map { it.uuid }.toSet()
         val nearbyPokemon = context.nearbyPokemonEntities
             .filter { !it.isSleeping && !PokemonQuery.isPokemonSleeping(it.pokemon) }
             .map { it.pokemon }
-            .filter { it.currentHealth > 0 && it.uuid !in activePokemon.map { a -> a.uuid } }
-        val participatingPokemon = (teamPokemon + nearbyPokemon).take(8)
+            .filter { it.currentHealth > 0 && it.uuid !in activeUuids && it.uuid !in pastureUuids }
+        val participatingPokemon = (teamPokemon + selectedPasturePokemon + nearbyPokemon).distinctBy { it.uuid }.take(10)
         val participantsUuids = participatingPokemon.map { it.uuid.toString() }.toSet()
 
         val pokemonCount = participatingPokemon.size.coerceAtLeast(1)
@@ -4494,7 +5380,11 @@ object DialogueSystem {
             appendLine("[ACTIVE POKEMON]")
             val nameCounters = mutableMapOf<String, Int>()
             if (activePokemon.isEmpty()) {
-                appendLine("No party Pokémon are currently active, so none will participate in the dialogue.")
+                if (selectedPastureEntities.isNotEmpty() || context.nearbyPokemonEntities.isNotEmpty()) {
+                    appendLine("No party Pokémon are currently active, but nearby pasture/wild Pokémon listed below can still respond.")
+                } else {
+                    appendLine("No party Pokémon are currently active, so none will participate in the dialogue.")
+                }
             } else {
                 activePokemon.forEach { p ->
                     val allMoves = p.moveSet.getMoves().map { it.name }
@@ -4638,19 +5528,29 @@ object DialogueSystem {
             }
             appendLine()
 
+            appendPasturePokemonPromptSection(this, player, selectedPastureEntities)
+
             appendLine("[NEARBY POKEMON]")
             if (context.nearbyPokemon.takeIfUseful() != null) {
                 appendLine(context.nearbyPokemon)
             } else {
-                appendLine("No nearby wild Pokémon are present, so none will participate in the dialogue. Any wild Pokémon from previous interactions have left or despawned. Only active party Pokémon may speak or participate. Do NOT generate dialogue, lines, or responses for any wild Pokémon.")
+                appendLine("No nearby wild Pokémon are present, so none will participate in the dialogue. Any wild Pokémon from previous interactions have left or despawned. Only active party or pasture Pokémon listed above may speak or participate. Do NOT generate dialogue, lines, or responses for any wild Pokémon.")
             }
             appendLine()
 
+            if (context.nearbyOtherPlayerPokemon.takeIfUseful() != null) {
+                appendLine("[OTHER TRAINERS' POKEMON]")
+                appendLine("(Informational context only — these Pokémon belong to other trainers and are controlled separately. Do NOT generate dialogue, speech, or # actions for them; your Pokémon may only observe or comment on them:)")
+                appendLine(context.nearbyOtherPlayerPokemon)
+                appendLine()
+            }
+
+            val trulyWildEntities = context.nearbyPokemonEntities.filter { isTrulyWildPokemonEntity(it) }
             if (config.wildPokemonTalkChance > 0.0
                 && Random.nextDouble() <= config.wildPokemonTalkChance
-                && context.nearbyPokemonEntities.isNotEmpty()
+                && trulyWildEntities.isNotEmpty()
             ) {
-                val wildEntity = context.nearbyPokemonEntities.randomOrNull()
+                val wildEntity = trulyWildEntities.randomOrNull()
                 if (wildEntity != null) {
                     val giver = wildEntity.pokemon
                     val activeQuestsList = CobblebrainWorldSave.getActiveQuests(player)
@@ -4777,7 +5677,7 @@ object DialogueSystem {
                     findLookedAtPokemonName(
                         player,
                         activePokemon,
-                        context.nearbyPokemonEntities,
+                        context.nearbyPokemonEntities + selectedPastureEntities + context.nearbyOtherPlayerPokemonEntities,
                         reversePokemonAliasMap[player.uuid] ?: emptyMap()
                     )?.let {
                         playerParts += "Looking at: $it"
@@ -5039,7 +5939,23 @@ object DialogueSystem {
                     }
 
                     if (pokemon != null) {
+                        // Block all # actions for Pokémon tethered to a Pasture Block or owned by another player
+                        if (pokemon is PokemonEntity) {
+                            if (isPasturedPokemonEntity(pokemon)) {
+                                return@forEach
+                            }
+                            val ownerUuid = pokemon.pokemon.getOwnerUUID()
+                            if (ownerUuid != null && ownerUuid != player.uuid) {
+                                return@forEach
+                            }
+                            if (ownerUuid == null && cmd.action != "hostile" && cmd.action != "idle") {
+                                return@forEach
+                            }
+                        }
                         if (cmd.action == "hostile" && config.wildPokemonCanBeHostile) {
+                            if (pokemon !is PokemonEntity || !isTrulyWildPokemonEntity(pokemon)) {
+                                return@forEach
+                            }
                             val resolvedTarget: LivingEntity = if (!cmd.target.isNullOrBlank()) {
                                 val targetStr = cmd.target.trim()
                                 val ownerPreferred = PlayerNicknameManager.get(player.uuid, player.name.string)
@@ -5184,15 +6100,58 @@ object DialogueSystem {
         // 2. Immediate Dialogue Box & Sound Delivery
         val novasMensagens = mutableListOf<ScheduledMessage>()
         val activePokemons = PokemonQuery.findActivePokemon(player)
+        val activeUuidSet = activePokemons.map { it.uuid }.toSet()
         val worldContext = collectWorldContext(player)
         val nearbyWildEntities = worldContext.nearbyPokemonEntities
+        val nearbyPastureEntities = worldContext.nearbyPastureEntities
+        val pastureUuidSet = nearbyPastureEntities.map { it.pokemon.uuid }.toSet()
+        val spokenPasturePokemon = mutableListOf<Pokemon>()
+        val sharedCtx = activeSharedDialogues.remove(player.uuid)?.takeIf {
+            (startTick - it.createdTick) < 2400L && isSharedMultiplayerDialogueActive(player)
+        }
+        val sharedOtherUuidSet = sharedCtx?.includedPokemonByOwner?.values?.flatten()?.map { it.uuid }?.toSet() ?: emptySet()
+        val sharedOtherEntities = if (sharedOtherUuidSet.isNotEmpty()) {
+            worldContext.nearbyOtherPlayerPokemonEntities.filter { it.pokemon.uuid in sharedOtherUuidSet }
+        } else {
+            emptyList()
+        }
+        val sharedRecipients = sharedCtx?.listenerUuids?.toList() ?: emptyList()
+        val speakerLookupWildAndShared = nearbyWildEntities + sharedOtherEntities
         var speechLineIndex = -1
 
-        falas.forEachIndexed { i, line ->
+        // Pre-resolve speakers to detect when 2+ distinct Pokémon with the same display name speak in this reply
+        val resolvedSpeakers = falas.map { line ->
             val rawSpeakerName = line.substringBefore(":").trim()
+            val speaker = extractSpeakerPokemon(player, rawSpeakerName, activePokemons, speakerLookupWildAndShared, nearbyPastureEntities)
+            val cleanName = cleanSpeakerDisplayName(rawSpeakerName)
+            Triple(rawSpeakerName, cleanName, speaker)
+        }
+        val duplicateSpeakerBaseNames = resolvedSpeakers
+            .mapNotNull { (_, cleanName, speaker) -> speaker?.let { cleanName.lowercase() to it.uuid } }
+            .groupBy({ it.first }, { it.second })
+            .filterValues { it.toSet().size > 1 }
+            .keys
+
+        falas.forEachIndexed { i, line ->
+            val (rawSpeakerName, cleanSpeakerName, speaker) = resolvedSpeakers[i]
             val messageBody = if (line.contains(":")) line.substringAfter(":", "").trim() else ""
-            val cleanSpeakerName = cleanSpeakerDisplayName(rawSpeakerName)
-            val cosmeticLine = if (line.contains(":")) "$cleanSpeakerName: $messageBody" else line
+
+            val isPastureSpeaker = speaker != null && speaker.uuid in pastureUuidSet
+            val isSharedOtherSpeaker = speaker != null && speaker.uuid in sharedOtherUuidSet
+            val needsUuidSuffix = speaker != null &&
+                speaker.uuid !in activeUuidSet &&
+                cleanSpeakerName.lowercase() in duplicateSpeakerBaseNames
+            val displaySpeakerName = if (needsUuidSuffix && speaker != null) {
+                val matchedWild = if (!isPastureSpeaker && !isSharedOtherSpeaker) {
+                    nearbyWildEntities.firstOrNull { it.pokemon == speaker || it.pokemon.uuid == speaker.uuid }
+                } else null
+                val uuid4 = (if (isPastureSpeaker || isSharedOtherSpeaker) speaker.uuid else (matchedWild?.uuid ?: speaker.uuid))
+                    .toString().substring(0, 4)
+                "$cleanSpeakerName ($uuid4)"
+            } else {
+                cleanSpeakerName
+            }
+            val cosmeticLine = if (line.contains(":")) "$displaySpeakerName: $messageBody" else line
 
             speechLineIndex = allLines.indexOfFirst { raw ->
                 val cleanRaw = DialogueFilter.cleanSpeechText(raw)
@@ -5200,9 +6159,20 @@ object DialogueSystem {
             }
             val originalLine = if (speechLineIndex != -1) allLines[speechLineIndex] else line
             val targetName = DialogueFilter.extractTarget(originalLine)
-            val targetLivingEntity = resolveTargetEntity(player, targetName, activePokemons, nearbyWildEntities)
+            val targetLivingEntity = resolveTargetEntity(
+                player,
+                targetName,
+                activePokemons,
+                nearbyWildEntities + worldContext.nearbyOtherPlayerPokemonEntities,
+                nearbyPastureEntities
+            )
 
-            val speaker = extractSpeakerPokemon(player, rawSpeakerName, activePokemons, nearbyWildEntities)
+            if (isPastureSpeaker && speaker != null) {
+                markPastureParticipant(player.uuid, speaker.uuid, startTick)
+                if (spokenPasturePokemon.none { it.uuid == speaker.uuid }) {
+                    spokenPasturePokemon.add(speaker)
+                }
+            }
             if (speaker != null && speaker.getOwnerUUID() == null) {
                 val wildEntity = nearbyWildEntities.firstOrNull { it.pokemon == speaker || it.pokemon.uuid == speaker.uuid }
                 if (wildEntity != null) {
@@ -5266,7 +6236,9 @@ object DialogueSystem {
                 sendAtTick = if (i == 0) startTick else startTick + (i * 100),
                 speaker = speaker,
                 pitchMod = mod,
-                targetName = targetName
+                targetName = targetName,
+                preserveDisplayName = needsUuidSuffix,
+                sharedRecipients = sharedRecipients
             ))
         }
 
@@ -5281,9 +6253,15 @@ object DialogueSystem {
         // 3. Pipeline Branching: Optimized Mode vs Legacy Flow
         if (config.optimizedMode) {
             val isHighMemory = config.outputMemories.equals("HIGH", ignoreCase = true)
-            val hasRelevantFlags = parsedFlags.any { it in setOf("FRIENDSHIP", "QUEST", "MEMORY", "TRAIT", "QUIRK", "CATCH") }
+            val hasActiveAdviceQuest = config.outputQuests && CobblebrainWorldSave.getActiveQuests(player).any {
+                it.get("type")?.takeIf { t -> t.isJsonPrimitive }?.asString == "ADVICE" &&
+                    it.get("status")?.takeIf { s -> s.isJsonPrimitive }?.asString == "IN_PROGRESS"
+            }
+            val effectiveFlags = if (hasActiveAdviceQuest) parsedFlags + "QUEST" else parsedFlags
+            val hasRelevantFlags = effectiveFlags.any { it in setOf("FRIENDSHIP", "QUEST", "MEMORY", "TRAIT", "QUIRK", "CATCH") }
 
-            val needsInitialAbout = config.enableRecap && activePokemons.any { p ->
+            val stage2Participants = (activePokemons + spokenPasturePokemon).distinctBy { it.uuid }
+            val needsInitialAbout = config.enableRecap && stage2Participants.any { p ->
                 val displayName = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
                 val personality = MemorySystem.loadPersonality(p.uuid.toString(), displayName)
                 personality.effectiveCanUpdatePersonality && personality.effectiveAllowAiEditAbout && personality.about.isBlank()
@@ -5292,7 +6270,7 @@ object DialogueSystem {
             if (config.enableRecap) {
                 messagesSinceLastRecap[player.uuid] = recapCount
             }
-            val shouldRunRecap = config.enableRecap && ("RECAP" in parsedFlags || recapCount >= 5 || needsInitialAbout)
+            val shouldRunRecap = config.enableRecap && ("RECAP" in effectiveFlags || recapCount >= 5 || needsInitialAbout)
 
             if (shouldRunRecap || isHighMemory || hasRelevantFlags) {
                 if (shouldRunRecap) {
@@ -5302,10 +6280,10 @@ object DialogueSystem {
 
                 val bgPrompt = buildBackgroundResolutionPrompt(
                     player,
-                    activePokemons,
+                    stage2Participants,
                     playerMsg,
                     contentWithoutFlags,
-                    parsedFlags,
+                    effectiveFlags,
                     includeRecap = shouldRunRecap
                 )
 
@@ -5315,11 +6293,69 @@ object DialogueSystem {
                     blockType = vito.cobblebrain.model.NodeType.DIALOGUE,
                     status = vito.cobblebrain.engine.NodeExecutionStatus.SUCCESS,
                     level = "INFO",
-                    message = "Stage 1 Foreground completed. Triggering asynchronous Stage 2 background state resolution (flags=$parsedFlags, recap=$shouldRunRecap).",
+                    message = "Stage 1 Foreground completed. Triggering asynchronous Stage 2 background state resolution (flags=$effectiveFlags, recap=$shouldRunRecap).",
                     server = server
                 )
 
                 sendToPlayerBackground?.invoke(player, bgPrompt)
+            }
+
+            // Experimental Shared Multiplayer Dialogue: trigger parallel Stage 2 on each participating listener
+            // so each listener's own client evaluates friendship/memories/traits/recap ONLY for their own Pokémon.
+            if (sharedCtx != null && isSharedMultiplayerDialogueActive(player)) {
+                val speakerPreferred = PlayerNicknameManager.get(player.uuid, player.name.string)
+                val speakerPlayerMsg = lastPlayerMessage[player.uuid] ?: ""
+                val listenerFlags = effectiveFlags.filter { it in setOf("FRIENDSHIP", "MEMORY", "TRAIT", "QUIRK", "RECAP") }.toSet()
+                val listenerHasRelevantFlags = listenerFlags.any { it in setOf("FRIENDSHIP", "MEMORY", "TRAIT", "QUIRK") }
+
+                sharedCtx.includedPokemonByOwner.forEach { (listenerUuid, listenerPokemon) ->
+                    val listenerPlayer = server.playerList.getPlayer(listenerUuid) ?: return@forEach
+                    if (!listenerPlayer.isAlive ||
+                        listenerPlayer.isRemoved ||
+                        !listenerPlayer.connection.isAcceptingMessages ||
+                        OfflinePlayers.isOffline(listenerUuid)
+                    ) {
+                        return@forEach
+                    }
+
+                    val listenerNeedsInitialAbout = config.enableRecap && listenerPokemon.any { p ->
+                        val dName = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
+                        val personality = MemorySystem.loadPersonality(p.uuid.toString(), dName)
+                        personality.effectiveCanUpdatePersonality && personality.effectiveAllowAiEditAbout && personality.about.isBlank()
+                    }
+                    val listenerRecapCount = if (config.enableRecap) (messagesSinceLastRecap[listenerUuid] ?: 0) + 1 else 0
+                    if (config.enableRecap) {
+                        messagesSinceLastRecap[listenerUuid] = listenerRecapCount
+                    }
+                    val listenerShouldRunRecap = config.enableRecap && ("RECAP" in listenerFlags || listenerRecapCount >= 5 || listenerNeedsInitialAbout)
+
+                    if (listenerShouldRunRecap || isHighMemory || listenerHasRelevantFlags) {
+                        if (listenerShouldRunRecap) {
+                            messagesSinceLastRecap[listenerUuid] = 0
+                        }
+                        // Ensure listener's alias maps contain the exact names used in Stage 1 for their Pokémon
+                        val lAliases = pokemonAliasMap.getOrPut(listenerUuid) { mutableMapOf() }
+                        val lReverse = reversePokemonAliasMap.getOrPut(listenerUuid) { mutableMapOf() }
+                        listenerPokemon.forEach { p ->
+                            val usedAlias = sharedCtx.aliasesByPokemonUuid[p.uuid]
+                                ?: p.nickname?.string?.takeIf { it.isNotBlank() }
+                                ?: p.species.name
+                            lAliases[usedAlias] = p.uuid
+                            lReverse[p.uuid] = usedAlias
+                        }
+
+                        val listenerMsgContext = "[Shared multiplayer conversation initiated by $speakerPreferred — evaluate ONLY ${listenerPlayer.name.string}'s own Pokémon below]: $speakerPlayerMsg"
+                        val listenerBgPrompt = buildBackgroundResolutionPrompt(
+                            listenerPlayer,
+                            listenerPokemon,
+                            listenerMsgContext,
+                            contentWithoutFlags,
+                            listenerFlags,
+                            includeRecap = listenerShouldRunRecap
+                        )
+                        sendToPlayerBackground?.invoke(listenerPlayer, listenerBgPrompt)
+                    }
+                }
             }
         } else {
             // Legacy flow: apply background state updates synchronously from the monolithic response
@@ -5409,7 +6445,7 @@ object DialogueSystem {
 
         val level = player.serverLevel()
         val worldCtx = collectWorldContext(player)
-        val nearbyWild = worldCtx.nearbyPokemonEntities
+        val nearbyWild = worldCtx.nearbyPokemonEntities.filter { isTrulyWildPokemonEntity(it) }
 
         val targetUuid = pokemonAliasMap[player.uuid]?.get(rawPokeName)
         val cleanName = rawPokeName.substringBefore("#").substringBefore("_").trim()
@@ -5420,13 +6456,10 @@ object DialogueSystem {
             entity.pokemon.species.resourceIdentifier.path.equals(cleanName, ignoreCase = true) ||
             entity.pokemon.nickname?.string?.equals(cleanName, ignoreCase = true) == true ||
             entity.displayName?.string?.contains(cleanName, ignoreCase = true) == true
-        } ?: nearbyWild.minByOrNull { it.distanceTo(player) }
-          ?: level.getEntitiesOfClass(PokemonEntity::class.java, player.boundingBox.inflate(32.0)) {
-              it.pokemon.getOwnerUUID() == null
-          }.minByOrNull { it.distanceTo(player) }
+        }
 
         if (giverEntity == null) {
-            println("[CobbleBrain Quests] Could not start quest: no wild Pokémon nearby to be giver.")
+            println("[CobbleBrain Quests] Could not start quest: no matching wild Pokémon nearby for '$rawPokeName'.")
             return
         }
 
@@ -5553,7 +6586,27 @@ object DialogueSystem {
                 return TargetPokemonResult(matchedParty.uuid, cleanDisplay, matchedParty)
             }
 
-            val nearbyWild = collectWorldContext(player).nearbyPokemonEntities
+            val bgWorldCtx = collectWorldContext(player)
+            val nearbyPasture = bgWorldCtx.nearbyPastureEntities
+            val matchedPasture = (if (targetUuid != null) {
+                nearbyPasture.firstOrNull { it.pokemon.uuid == targetUuid || it.uuid == targetUuid }
+            } else null) ?: nearbyPasture.firstOrNull { e ->
+                val p = e.pokemon
+                p.nickname?.string?.equals(raw, ignoreCase = true) == true ||
+                p.nickname?.string?.equals(baseName, ignoreCase = true) == true ||
+                p.species.name.equals(raw, ignoreCase = true) ||
+                p.species.name.equals(baseName, ignoreCase = true) ||
+                p.species.name.equals(speciesPrefix, ignoreCase = true) ||
+                p.species.resourceIdentifier.path.equals(speciesPrefix, ignoreCase = true)
+            }
+
+            if (matchedPasture != null) {
+                val p = matchedPasture.pokemon
+                val cleanDisplay = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
+                return TargetPokemonResult(p.uuid, cleanDisplay, p)
+            }
+
+            val nearbyWild = bgWorldCtx.nearbyPokemonEntities.filter { isTrulyWildPokemonEntity(it) }
             val matchedWild = (if (targetUuid != null) {
                 nearbyWild.firstOrNull { it.pokemon.uuid == targetUuid || it.uuid == targetUuid }
             } else null) ?: nearbyWild.firstOrNull { e ->
@@ -6080,6 +7133,7 @@ object DialogueSystem {
                         val wasAlreadyGuaranteed = entity.tags.contains("cobblebrain:guaranteed_${player.uuid}")
                         entity.addTag("cobblebrain:guaranteed_${player.uuid}")
                         guaranteedCatchPokemon.add(entity.uuid)
+                        markGuaranteedCatchForCapture(entity.pokemon.uuid, player.uuid)
                         val nameToDisplay = entity.pokemon.species.name
                         entity.customName = Component.literal(nameToDisplay).withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
                         entity.isCustomNameVisible = true
@@ -6098,8 +7152,9 @@ object DialogueSystem {
         // 7. Process Advice Quest Score
         handleAdviceQuestResponse(player, null, content)
 
-        // 8. Process Friendship Updates
-        val ativos = server.playerList.players.flatMap { PokemonQuery.findActivePokemon(it) }
+        // 8. Process Friendship Updates (party + owned nearby pasture Pokémon)
+        val playerPastureEntities = collectWorldContext(player).nearbyPastureEntities
+        val playerPastureUuids = playerPastureEntities.map { it.pokemon.uuid }.toSet()
         val legacyFriendshipRegex = Regex("""friendship\s+([\w\s.'♀♂#-]+):\s*([\d.,]+)\s*([+-])\s*(-?\d+)""", RegexOption.IGNORE_CASE)
         val friendshipPercentRegex = Regex("""(?:^|[\s|;])%\s*([\w\s.'♀♂#-]+)\s*:\s*([+-]?\s*\d+)""", RegexOption.IGNORE_CASE)
 
@@ -6111,15 +7166,25 @@ object DialogueSystem {
             if (incrementoInt == 0) return
 
             val uuid = resolvePokemonUuid(nomePokemon)
-            val partyAndActive = (PokemonQuery.getAllPokemon(player) + ativos).distinctBy { it.uuid }
-            val alvo = if (uuid != null) {
-                partyAndActive.firstOrNull { it.uuid == uuid }
+            val ownedCandidates = (PokemonQuery.getAllPokemon(player) + playerPastureEntities.map { it.pokemon }).distinctBy { it.uuid }
+            val matched = if (uuid != null) {
+                ownedCandidates.firstOrNull { it.uuid == uuid }
             } else {
-                val cleanName = nomePokemon.substringBefore("#").trim()
-                partyAndActive.firstOrNull {
+                val cleanName = nomePokemon.substringBefore("#").substringBefore("_").trim()
+                ownedCandidates.firstOrNull {
                     it.nickname?.string?.equals(cleanName, ignoreCase = true) == true ||
                     it.species.name.equals(cleanName, ignoreCase = true)
                 }
+            }
+            // For pastured Pokémon, resolve the authoritative PCStore instance so friendship persists cleanly
+            val alvo = if (matched != null && matched.uuid in playerPastureUuids) {
+                try {
+                    Cobblemon.storage.getPC(player)[matched.uuid] ?: matched
+                } catch (_: Throwable) {
+                    matched
+                }
+            } else {
+                matched
             }
 
             if (alvo != null) {
@@ -6175,10 +7240,9 @@ object DialogueSystem {
         }
         player.sendSystemMessage(Component.translatable("cobblebrain.summary.saving").withStyle(ChatFormatting.YELLOW))
 
-        val nearbyPokemon = currentServer?.playerList?.players?.flatMap { PokemonQuery.findActivePokemon(it) }
-            ?.filter { (it.entity?.distanceTo(player) ?: 1000.0f) < 32f } ?: emptyList()
+        val ownActivePokemon = PokemonQuery.findActivePokemon(player)
 
-        val contextData = buildPrompt(player, nearbyPokemon, "[SESSION SUMMARY REQUEST]")
+        val contextData = buildPrompt(player, ownActivePokemon, "[SESSION SUMMARY REQUEST]")
         
         sendToPlayerSummary?.invoke(player, contextData)
     }

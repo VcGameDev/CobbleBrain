@@ -122,6 +122,16 @@ object CobblebrainMod : ModInitializer {
         )
 
         PayloadTypeRegistry.playC2S().register(
+            CobblebrainPayloads.PlayerInteractionRadiusPayload.TYPE,
+            CobblebrainPayloads.PlayerInteractionRadiusPayload.CODEC
+        )
+
+        PayloadTypeRegistry.playC2S().register(
+            CobblebrainPayloads.PlayerChatListenDistancePayload.TYPE,
+            CobblebrainPayloads.PlayerChatListenDistancePayload.CODEC
+        )
+
+        PayloadTypeRegistry.playC2S().register(
             CobblebrainPayloads.VoiceInputPayload.TYPE,
             CobblebrainPayloads.VoiceInputPayload.CODEC
         )
@@ -284,9 +294,14 @@ object CobblebrainMod : ModInitializer {
 
         ServerPlayConnectionEvents.DISCONNECT.register { handler, _ ->
             vito.cobblebrain.social.OfflinePlayers.removePlayer(handler.player.uuid)
+            vito.cobblebrain.social.PlayerNicknameManager.clearPlayer(handler.player.uuid)
             vito.cobblebrain.server.CobblebrainServerHandler.clearPendingRequests(handler.player.uuid)
             vito.cobblebrain.social.DialogueSystem.clearPlayerState(handler.player.uuid)
             vito.cobblebrain.social.WorldEventsSystem.clearPlayerRaids(handler.player.uuid)
+        }
+
+        ServerLifecycleEvents.SERVER_STOPPING.register { server ->
+            vito.cobblebrain.social.DialogueSystem.clearChatBubbles(server, strongMode = false)
         }
 
         ServerLifecycleEvents.SERVER_STOPPED.register {
@@ -294,6 +309,7 @@ object CobblebrainMod : ModInitializer {
             vito.cobblebrain.engine.TickManager.clear()
             vito.cobblebrain.social.DiskWriteExecutor.shutdown()
             vito.cobblebrain.social.MemorySystem.clearCache()
+            vito.cobblebrain.social.PlayerNicknameManager.clearAll()
             vito.cobblebrain.social.DialogueSystem.clearAll()
             vito.cobblebrain.social.WorldEventsSystem.clearAll()
         }

@@ -201,6 +201,8 @@ object CobbleBrainModClientNeoForge {
         val name = config.preferredName.ifBlank { Minecraft.getInstance().user.name }
         val forceOfflineMode = SyncedConfig.forceOfflineMode && !Minecraft.getInstance().isLocalServer
         CobblebrainClientCommon.sendNicknameToServer?.invoke(name)
+        CobblebrainClientCommon.sendInteractionRadiusToServer?.invoke(config.wildPokemonInteractionRadius)
+        CobblebrainClientCommon.sendChatListenDistanceToServer?.invoke(config.playerChatListenDistance)
         CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
             config.offlineMode || forceOfflineMode,
             config.offlineTalkMode

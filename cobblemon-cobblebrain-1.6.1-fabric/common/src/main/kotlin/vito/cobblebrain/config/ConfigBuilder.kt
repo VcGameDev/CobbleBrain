@@ -120,7 +120,6 @@ class ConfigBuilder<T> private constructor(
             "\"wildPokemonTalkChance\"" to "\n// Chance for nearby wild Pokémon to join an existing conversation.",
             "\"wildQuestChance\"" to "\n// Chance for a wild Pokémon to naturally start a STORY, SECONDARY or ADVICE quest.",
             "\"listenToChat\"" to "\n// Allows regular (non-command) chat messages to trigger AI responses.",
-            "\"onlyNearbyChat\"" to "\n// Only nearby chat messages are considered when Listen To Chat is enabled.",
             "\"characteristics\"" to "\n// Defines custom personality notes for individual Pokémon.",
             "\"maxInteractionSaves\"" to "\n// Number of recent interaction summaries kept for conversation continuity.",
             "\"maxStoredMemories\"" to "\n// Maximum number of stored memories per Pokémon.",
@@ -145,6 +144,8 @@ class ConfigBuilder<T> private constructor(
             "\"outputMemories\"" to "\n// Enables Pokémon memories.",
             "\"outputQuests\"" to "\n// Enables the quest system.",
             "\"outputWorldContext\"" to "\n// Provides the AI with information about the current environment (time, biome, weather).",
+            "\"maxNotableBlocks\"" to "\n// Maximum number of notable blocks included in the world context prompt (0 = disabled, max 20).",
+            "\"maxNearbyItems\"" to "\n// Maximum number of dropped ground items included in the world context prompt (0 = disabled, max 20).",
             "\"outputMobsContext\"" to "\n// Gives the AI awareness of nearby non-Pokémon entities.",
             "\"outputLastContext\"" to "\n// Sends recent interaction history to maintain conversation context.",
             "\"outputBlockSensors\"" to "\n// Provides the AI with awareness of nearby specific blocks.",
@@ -157,6 +158,8 @@ class ConfigBuilder<T> private constructor(
             "\"maxAiDislikes\"" to "\n// Maximum number of dislikes the AI can dynamically discover and add to a Pokémon through dialogue (0 to disable).",
             "\"allowCustomClientPrompt\"" to "\n// Allows clients to use their own custom instruct and player description on the server.",
             "\"enableTraits\"" to "\n// Enables Pokémon personality traits and behavioral characteristics.",
+            "\"enablePasturePokemonDialogue\"" to "\n// Allows nearby Pokémon tethered to your Pasture Blocks to participate in conversations (dialogue, friendship, memories, personality; actions disabled).",
+            "\"experimentalSharedPokemonDialogue\"" to "\n// [EXPERIMENTAL] Allows nearby players' active Pokémon to talk together in a single shared conversation (requires Optimized Mode ON, Allow Custom Client Prompt OFF, and Allow Client Personality Editing OFF).",
             "\"wildPokemonCanBeHostile\"" to "\n// Allows wild Pokémon to use the hostile action (H) to target and attack players.",
             "\"hostileDamageMultiplier\"" to "\n// Multiplies physical damage of wild Pokémon executing H and creatures generated in Raids."
         )

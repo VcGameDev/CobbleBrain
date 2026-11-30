@@ -68,7 +68,7 @@ class AiCustomizationScreen(
     private lateinit var instructBox: CustomMultiLineEditBox
 
     // Widgets - Tab 1: Header / Mode
-    private lateinit var outputStructureBtn: Button
+    private var customOutputSwitchAnim: Float = 1f
     private lateinit var resetOutputBtn: Button
     private lateinit var outputFormatBox: CustomMultiLineEditBox
 
@@ -114,6 +114,10 @@ class AiCustomizationScreen(
             { it.enableRecap }, { p, v -> p.enableRecap = v }),
         CapabilityItem("cobblebrain.cap.world_context", "cobblebrain.cap.world_context.desc",
             { it.outputWorldContext }, { p, v -> p.outputWorldContext = v }),
+        CapabilityItem("cobblebrain.cap.max_notable_blocks", "cobblebrain.cap.max_notable_blocks.desc", 0, 20,
+            { it.maxNotableBlocks }, { p, v -> p.maxNotableBlocks = v }),
+        CapabilityItem("cobblebrain.cap.max_nearby_items", "cobblebrain.cap.max_nearby_items.desc", 0, 20,
+            { it.maxNearbyItems }, { p, v -> p.maxNearbyItems = v }),
         CapabilityItem("cobblebrain.cap.mobs_context", "cobblebrain.cap.mobs_context.desc",
             { it.outputMobsContext }, { p, v -> p.outputMobsContext = v }),
         CapabilityItem("cobblebrain.cap.quests", "cobblebrain.cap.quests.desc",
@@ -162,6 +166,8 @@ class AiCustomizationScreen(
                 outputMemories = SyncedConfig.outputMemories,
                 enableRecap = SyncedConfig.enableRecap,
                 outputWorldContext = ConfigHandler.config.outputWorldContext,
+                maxNotableBlocks = ConfigHandler.config.maxNotableBlocks,
+                maxNearbyItems = ConfigHandler.config.maxNearbyItems,
                 outputMobsContext = ConfigHandler.config.outputMobsContext,
                 outputQuests = SyncedConfig.outputQuests,
                 enableTraits = ConfigHandler.config.enableTraits,
@@ -379,7 +385,7 @@ class AiCustomizationScreen(
         }.tooltip(Tooltip.create(Component.translatable("cobblebrain.screen.ai_customization.accordion_lore.tooltip"))).build()
 
         playerAboutBox = CustomMultiLineEditBox(
-            font, contentX, contentY + 26, contentW, 40,
+            font, contentX, contentY + 26, (contentW - 8).coerceAtLeast(40), 40,
             Component.translatable("cobblebrain.screen.ai_customization.lore_placeholder"), Component.empty()
         )
 
@@ -391,7 +397,7 @@ class AiCustomizationScreen(
         }.tooltip(Tooltip.create(Component.translatable("cobblebrain.screen.ai_customization.accordion_instruct.tooltip"))).build()
 
         instructBox = CustomMultiLineEditBox(
-            font, contentX, contentY + 70, contentW, 40,
+            font, contentX, contentY + 70, (contentW - 8).coerceAtLeast(40), 40,
             Component.translatable("cobblebrain.screen.ai_customization.instruct_placeholder"), Component.empty()
         )
 
@@ -400,25 +406,6 @@ class AiCustomizationScreen(
         addWidget(instructBox)
 
         // === TAB 1 WIDGETS ===
-        outputStructureBtn = Button.builder(Component.empty()) {
-            if (isPromptBlocked()) return@builder
-            if (selectedProfileIndex in workingProfiles.indices) {
-                val p = workingProfiles[selectedProfileIndex]
-                p.useDefaultOutput = !p.useDefaultOutput
-                if (p.useDefaultOutput) {
-                    outputFormatBox.setValue(CobblebrainClientConfig.DEFAULT_OUTPUT_FORMAT)
-                }
-                if (isModDefault(p)) {
-                    val currentPreset = try { ClientConfigHandler.clientConfig.presetMode } catch (_: Throwable) { "Normal" }
-                    ClientConfigHandler.clientConfig.isCustomizedFromPreset = AiProfileManager.isProfileModifiedFromPreset(p, currentPreset)
-                }
-                updateTab1Widgets(p)
-                updateTabWidgetVisibility()
-                playClickSound()
-            }
-        }.tooltip(Tooltip.create(Component.translatable("cobblebrain.screen.ai_customization.output_structure.tooltip"))).bounds(contentX, contentY + 1, contentW, 18).build()
-        addRenderableWidget(outputStructureBtn)
-
         resetOutputBtn = Button.builder(Component.translatable("cobblebrain.screen.ai_customization.reset_output")) {
             if (selectedProfileIndex in workingProfiles.indices) {
                 val p = workingProfiles[selectedProfileIndex]
@@ -430,13 +417,13 @@ class AiCustomizationScreen(
                 }
                 playClickSound()
             }
-        }.tooltip(Tooltip.create(Component.translatable("cobblebrain.screen.ai_customization.reset_output.tooltip"))).bounds(contentX + contentW - 110, contentY + 1, 110, 18).build()
+        }.tooltip(Tooltip.create(Component.translatable("cobblebrain.screen.ai_customization.reset_output.tooltip"))).bounds(contentX + contentW - 102, contentY + 1, 102, 18).build()
         addRenderableWidget(resetOutputBtn)
 
-        val outputFormatBoxY = contentY + 23
-        val outputFormatBoxH = contentH - 25
+        val outputFormatBoxY = contentY + 51
+        val outputFormatBoxH = (contentH - 51).coerceAtLeast(40)
         outputFormatBox = CustomMultiLineEditBox(
-            font, contentX, outputFormatBoxY, contentW, outputFormatBoxH,
+            font, contentX, outputFormatBoxY, (contentW - 8).coerceAtLeast(40), outputFormatBoxH,
             Component.empty(), Component.empty()
         )
         addRenderableWidget(outputFormatBox)
@@ -611,6 +598,7 @@ class AiCustomizationScreen(
         tab0ScrollY = tab0ScrollY.coerceIn(0, maxScroll)
         val hasScroll = maxScroll > 0
         val widgetW = if (hasScroll) contentW - 14 else contentW
+        val editBoxW = (widgetW - 8).coerceAtLeast(40)
 
         val scrollY = tab0ScrollY
         var curY = contentY + 4 + bannerH - scrollY
@@ -624,7 +612,7 @@ class AiCustomizationScreen(
 
         if (playerAboutOpen) {
             val boxH = if (!instructOpen) maxOf(100, contentH - bannerH - 52) else 85
-            playerAboutBox.setBounds(contentX, curY, widgetW, boxH)
+            playerAboutBox.setBounds(contentX, curY, editBoxW, boxH)
             playerAboutBox.visible = (currentTab == 0)
             playerAboutBox.active = (currentTab == 0 && !isPromptBlocked)
             playerAboutBox.clipTop = contentY
@@ -644,7 +632,7 @@ class AiCustomizationScreen(
 
         if (instructOpen) {
             val boxH = if (!playerAboutOpen) maxOf(150, contentH - bannerH - 52) else 140
-            instructBox.setBounds(contentX, curY, widgetW, boxH)
+            instructBox.setBounds(contentX, curY, editBoxW, boxH)
             instructBox.visible = (currentTab == 0)
             instructBox.active = (currentTab == 0 && !isPromptBlocked)
             instructBox.clipTop = contentY
@@ -674,8 +662,6 @@ class AiCustomizationScreen(
         }
 
         // Tab 1 Header
-        outputStructureBtn.visible = (currentTab == 1)
-        outputStructureBtn.active = (currentTab == 1 && !isBlocked)
         resetOutputBtn.visible = (currentTab == 1 && !isRecommended)
         resetOutputBtn.active = (currentTab == 1 && !isRecommended && !isBlocked)
         outputFormatBox.visible = (currentTab == 1 && !isRecommended)
@@ -688,18 +674,35 @@ class AiCustomizationScreen(
 
     private fun updateTab1Widgets(p: AiProfile) {
         val contentX = getContentX()
+        val contentY = getContentY()
         val contentW = getContentW()
+        val contentH = getContentH()
+        resetOutputBtn.x = contentX + contentW - 102
 
+        val mc = Minecraft.getInstance()
+        val isRemoteServer = mc.player != null && !mc.isLocalServer
+        val hasBottomNotice = isPromptBlocked() || isModDefault(p) || isRemoteServer
+        val bottomReserve = if (hasBottomNotice) 12 else 0
+        val boxY = contentY + 51
+        val boxH = (contentH - 51 - bottomReserve).coerceAtLeast(40)
+        outputFormatBox.setBounds(contentX, boxY, (contentW - 8).coerceAtLeast(40), boxH)
+    }
+
+    private fun toggleCustomOutputFormat() {
+        if (isPromptBlocked()) return
+        if (selectedProfileIndex !in workingProfiles.indices) return
+        val p = workingProfiles[selectedProfileIndex]
+        p.useDefaultOutput = !p.useDefaultOutput
         if (p.useDefaultOutput) {
-            outputStructureBtn.message = Component.translatable("cobblebrain.screen.ai_customization.output_recommended").withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD)
-            outputStructureBtn.width = contentW
-        } else {
-            outputStructureBtn.message = Component.translatable("cobblebrain.screen.ai_customization.output_custom").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)
-            outputStructureBtn.width = contentW - 114
-            resetOutputBtn.x = contentX + contentW - 110
+            outputFormatBox.setValue(CobblebrainClientConfig.DEFAULT_OUTPUT_FORMAT)
         }
-
-        outputStructureBtn.tooltip = Tooltip.create(Component.translatable("cobblebrain.screen.ai_customization.output_structure.tooltip"))
+        if (isModDefault(p)) {
+            val currentPreset = try { ClientConfigHandler.clientConfig.presetMode } catch (_: Throwable) { "Normal" }
+            ClientConfigHandler.clientConfig.isCustomizedFromPreset = AiProfileManager.isProfileModifiedFromPreset(p, currentPreset)
+        }
+        updateTab1Widgets(p)
+        updateTabWidgetVisibility()
+        playClickSound()
     }
 
     private fun saveCurrentValuesToSelectedProfile() {
@@ -754,6 +757,7 @@ class AiCustomizationScreen(
         }
         instructBox.setValue(filteredInstruct.joinToString("\n"))
         outputFormatBox.setValue(p.outputFormat)
+        customOutputSwitchAnim = if (p.useDefaultOutput) 1f else 0f
 
         updateTab1Widgets(p)
         updateTabWidgetVisibility()
@@ -981,7 +985,82 @@ class AiCustomizationScreen(
             }
             1 -> {
                 val p = workingProfiles.getOrNull(selectedProfileIndex)
-                if (p?.useDefaultOutput == true) {
+                val isCustomOutput = (p?.useDefaultOutput == false)
+                val isRecommended = !isCustomOutput
+                val targetAnim = if (isRecommended) 1f else 0f
+                customOutputSwitchAnim += (targetAnim - customOutputSwitchAnim) * 0.25f
+                if (kotlin.math.abs(targetAnim - customOutputSwitchAnim) < 0.01f) {
+                    customOutputSwitchAnim = targetAnim
+                }
+
+                // Sliding toggle row: "Recommended Output Format  [  o]" (ON by default)
+                val toggleRowY = contentY + 1
+                val toggleRowH = 18
+                val toggleRowW = if (isCustomOutput) (contentW - 106).coerceAtLeast(80) else contentW
+                val isToggleHovered = !isPromptBlocked() && mouseX in contentX..(contentX + toggleRowW) && mouseY in toggleRowY..(toggleRowY + toggleRowH)
+
+                val rowBg = if (isToggleHovered) 0xFF1D2433.toInt() else 0xFF141821.toInt()
+                val rowBorder = when {
+                    isCustomOutput -> 0xFFD97706.toInt()
+                    isToggleHovered -> 0xFF3B4861.toInt()
+                    else -> 0xFF252D3D.toInt()
+                }
+                guiGraphics.fill(contentX, toggleRowY, contentX + toggleRowW, toggleRowY + toggleRowH, rowBg)
+                guiGraphics.renderOutline(contentX, toggleRowY, toggleRowW, toggleRowH, rowBorder)
+
+                // Sliding switch track & knob (right side of toggle row)
+                val trackW = 30
+                val trackH = 12
+                val trackX = contentX + toggleRowW - trackW - 6
+                val trackY = toggleRowY + (toggleRowH - trackH) / 2
+                val trackBg = when {
+                    isPromptBlocked() -> 0xFF1E222A.toInt()
+                    isRecommended -> 0xFF059669.toInt()
+                    else -> 0xFF27272A.toInt()
+                }
+                val trackBorder = when {
+                    isPromptBlocked() -> 0xFF323742.toInt()
+                    isRecommended -> 0xFF10B981.toInt()
+                    isToggleHovered -> 0xFFFBBF24.toInt()
+                    else -> 0xFF52525B.toInt()
+                }
+                guiGraphics.fill(trackX, trackY, trackX + trackW, trackY + trackH, trackBg)
+                guiGraphics.renderOutline(trackX, trackY, trackW, trackH, trackBorder)
+
+                val knobSize = 8
+                val knobTravel = trackW - knobSize - 4
+                val knobX = trackX + 2 + (customOutputSwitchAnim * knobTravel).toInt()
+                val knobY = trackY + 2
+                val knobCol = when {
+                    isPromptBlocked() -> 0xFF52525B.toInt()
+                    isRecommended -> 0xFFFFFFFF.toInt()
+                    else -> 0xFF94A3B8.toInt()
+                }
+                guiGraphics.fill(knobX, knobY, knobX + knobSize, knobY + knobSize, knobCol)
+
+                // Label text (left side of toggle row)
+                val labelText = Component.translatable("cobblebrain.screen.ai_customization.custom_output_toggle").string
+                val maxLabelW = (trackX - (contentX + 6) - 6).coerceAtLeast(20)
+                val clippedLabel = font.plainSubstrByWidth(labelText, maxLabelW)
+                val labelCol = when {
+                    isPromptBlocked() -> 0x64748B
+                    isRecommended -> 0xFFFFFF
+                    isToggleHovered -> 0xFDE68A
+                    else -> 0xFBBF24
+                }
+                guiGraphics.drawString(font, clippedLabel, contentX + 6, toggleRowY + 5, labelCol, true)
+
+                if (isToggleHovered) {
+                    val rawTooltip = Component.translatable("cobblebrain.screen.ai_customization.output_structure.tooltip").string
+                    val maxTipW = (width - 24).coerceIn(140, 220)
+                    val tipLines = rawTooltip.split("\n").flatMap { para ->
+                        if (para.isEmpty()) listOf(net.minecraft.util.FormattedCharSequence.EMPTY)
+                        else font.split(Component.literal(para), maxTipW)
+                    }
+                    guiGraphics.renderTooltip(font, tipLines, mouseX, mouseY)
+                }
+
+                if (!isCustomOutput && p != null) {
                     // Render Image-2 styled Capability Cards
                     val listY = getCapabilityListY()
                     val listBottom = getCapabilityListBottom()
@@ -1175,6 +1254,30 @@ class AiCustomizationScreen(
                         guiGraphics.fill(barX, thumbY, barX + barW, thumbY + thumbH, thumbBg)
                         guiGraphics.renderOutline(barX, thumbY, barW, thumbH, 0xFF6EE7B7.toInt())
                     }
+                } else {
+                    // Warning banner above Custom Output Format box
+                    val warnY = contentY + 22
+                    val warnH = 26
+                    guiGraphics.fill(contentX, warnY, contentX + contentW, warnY + warnH, 0x44AA2222.toInt())
+                    guiGraphics.renderOutline(contentX, warnY, contentW, warnH, 0xFFD97706.toInt())
+                    val warnComp = Component.translatable("cobblebrain.screen.ai_customization.custom_output_warning")
+                    val warnScale = 0.85f
+                    val maxLineW = ((contentW - 12) / warnScale).toInt().coerceAtLeast(40)
+                    val wrappedLines = font.split(warnComp, maxLineW).take(2)
+                    val lineStep = (font.lineHeight + 2) * warnScale
+                    val totalTextH = wrappedLines.size * lineStep - (2 * warnScale)
+                    val startDrawY = warnY + (warnH - totalTextH) / 2.0f
+
+                    wrappedLines.forEachIndexed { idx, line ->
+                        val lineW = font.width(line) * warnScale
+                        val drawX = contentX + (contentW - lineW) / 2.0f
+                        val drawY = startDrawY + idx * lineStep
+                        guiGraphics.pose().pushPose()
+                        guiGraphics.pose().translate(drawX, drawY, 0.0f)
+                        guiGraphics.pose().scale(warnScale, warnScale, 1.0f)
+                        guiGraphics.drawString(font, line, 0, 0, 0xFFCC44, false)
+                        guiGraphics.pose().popPose()
+                    }
                 }
 
                 val mc = Minecraft.getInstance()
@@ -1240,6 +1343,22 @@ class AiCustomizationScreen(
                 isDraggingSidebarVScroll = false
                 loadSelectedProfileToWidgets()
                 playClickSound()
+                return true
+            }
+        }
+
+        // Click on Custom Output Format sliding switch (Tab 1 header)
+        if (button == 0 && currentTab == 1) {
+            val p = workingProfiles.getOrNull(selectedProfileIndex)
+            val isCustomOutput = (p?.useDefaultOutput == false)
+            val contentX = getContentX()
+            val contentY = getContentY()
+            val contentW = getContentW()
+            val toggleRowY = contentY + 1
+            val toggleRowH = 18
+            val toggleRowW = if (isCustomOutput) (contentW - 106).coerceAtLeast(80) else contentW
+            if (mouseX >= contentX && mouseX <= contentX + toggleRowW && mouseY >= toggleRowY && mouseY <= toggleRowY + toggleRowH) {
+                toggleCustomOutputFormat()
                 return true
             }
         }
@@ -1313,6 +1432,7 @@ class AiCustomizationScreen(
                 }
                 if (playerAboutBox.visible && playerAboutBox.mouseClicked(mouseX, mouseY, button)) {
                     setFocused(playerAboutBox)
+                    if (button == 0) isDragging = true
                     return true
                 }
                 if (toggleInstructBtn.visible && toggleInstructBtn.mouseClicked(mouseX, mouseY, button)) {
@@ -1320,6 +1440,7 @@ class AiCustomizationScreen(
                 }
                 if (instructBox.visible && instructBox.mouseClicked(mouseX, mouseY, button)) {
                     setFocused(instructBox)
+                    if (button == 0) isDragging = true
                     return true
                 }
             } else {
@@ -1608,8 +1729,8 @@ class AiCustomizationScreen(
             val contentY = getContentY()
             val contentH = getContentH()
             if (mouseX >= contentX && mouseX <= contentX + contentW && mouseY >= contentY && mouseY <= contentY + contentH) {
-                val overPlayerAbout = playerAboutBox.visible && mouseX >= playerAboutBox.x && mouseX <= playerAboutBox.x + playerAboutBox.width && mouseY >= playerAboutBox.y && mouseY <= playerAboutBox.y + playerAboutBox.height
-                val overInstruct = instructBox.visible && mouseX >= instructBox.x && mouseX <= instructBox.x + instructBox.width && mouseY >= instructBox.y && mouseY <= instructBox.y + instructBox.height
+                val overPlayerAbout = playerAboutBox.visible && mouseX >= playerAboutBox.x && mouseX <= playerAboutBox.x + playerAboutBox.width + 8 && mouseY >= playerAboutBox.y && mouseY <= playerAboutBox.y + playerAboutBox.height
+                val overInstruct = instructBox.visible && mouseX >= instructBox.x && mouseX <= instructBox.x + instructBox.width + 8 && mouseY >= instructBox.y && mouseY <= instructBox.y + instructBox.height
 
                 val innerHandled = when {
                     overPlayerAbout -> playerAboutBox.mouseScrolled(mouseX, mouseY, scrollX, scrollY)

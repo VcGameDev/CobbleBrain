@@ -526,7 +526,7 @@ object OfflineDialogueManager {
     fun handleOfflineTalk(player: ServerPlayer) {
         // Quest rolling for offline mode
         val context = collectWorldContext(player)
-        val wildEntity = context.nearbyPokemonEntities.randomOrNull()
+        val wildEntity = context.nearbyPokemonEntities.filter { vito.cobblebrain.sensors.isTrulyWildPokemonEntity(it) }.randomOrNull()
         if (wildEntity != null) {
             val giver = wildEntity.pokemon
             val activeQuestsList = CobblebrainWorldSave.getActiveQuests(player)

@@ -21,6 +21,8 @@ data class AiProfile(
     var outputActions: Boolean = true,
     var outputFriendship: Boolean = true,
     var outputWorldContext: Boolean = true,
+    var maxNotableBlocks: Int = 10,
+    var maxNearbyItems: Int = 8,
     var outputGuaranteedCatch: Boolean = true,
     var outputMobsContext: Boolean = true,
     var outputQuests: Boolean = true,
@@ -55,6 +57,8 @@ data class AiProfile(
             outputActions = outputActions,
             outputFriendship = outputFriendship,
             outputWorldContext = outputWorldContext,
+            maxNotableBlocks = maxNotableBlocks,
+            maxNearbyItems = maxNearbyItems,
             outputGuaranteedCatch = outputGuaranteedCatch,
             outputMobsContext = outputMobsContext,
             outputQuests = outputQuests,
@@ -104,6 +108,8 @@ object AiProfileManager {
         p.outputActions = true
         p.outputFriendship = true
         p.outputWorldContext = true
+        p.maxNotableBlocks = 10
+        p.maxNearbyItems = 8
         p.outputGuaranteedCatch = true
         p.outputQuests = true
         p.enableTraits = true
@@ -123,6 +129,8 @@ object AiProfileManager {
                 p.outputActions = srv?.outputActions ?: true
                 p.outputFriendship = srv?.outputFriendship ?: true
                 p.outputWorldContext = srv?.outputWorldContext ?: true
+                p.maxNotableBlocks = srv?.maxNotableBlocks ?: 10
+                p.maxNearbyItems = srv?.maxNearbyItems ?: 8
                 p.outputGuaranteedCatch = srv?.outputGuaranteedCatch ?: true
                 p.outputMobsContext = srv?.outputMobsContext ?: true
                 p.outputQuests = srv?.outputQuests ?: true
@@ -238,6 +246,8 @@ object AiProfileManager {
             srvCfg.outputActions = p.outputActions
             srvCfg.outputFriendship = p.outputFriendship
             srvCfg.outputWorldContext = p.outputWorldContext
+            srvCfg.maxNotableBlocks = p.maxNotableBlocks
+            srvCfg.maxNearbyItems = p.maxNearbyItems
             srvCfg.outputGuaranteedCatch = p.outputGuaranteedCatch
             srvCfg.outputMobsContext = p.outputMobsContext
             srvCfg.outputQuests = p.outputQuests
@@ -248,6 +258,9 @@ object AiProfileManager {
             srvCfg.outputPokemonLanguage = p.outputPokemonLanguage
             srvCfg.enableRecap = p.enableRecap
             ConfigHandler.save()
+            if (!SyncedConfig.isServerControlled) {
+                SyncedConfig.resetToLocal()
+            }
 
             if (isModDefaultProfile(p) && cfg.presetMode != "Custom") {
                 cfg.isCustomizedFromPreset = isProfileModifiedFromPreset(p, cfg.presetMode)

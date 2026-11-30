@@ -63,6 +63,22 @@ object CobblebrainServerHandlerFabric {
             }
         }
 
+        // Player Wild Pokémon Interaction Radius
+        ServerPlayNetworking.registerGlobalReceiver(vito.cobblebrain.network.CobblebrainPayloads.PlayerInteractionRadiusPayload.TYPE) { payload, context ->
+            context.server().execute {
+                val player: ServerPlayer = context.player()
+                vito.cobblebrain.social.PlayerNicknameManager.setInteractionRadius(player.uuid, payload.radius)
+            }
+        }
+
+        // Player External Chat Listen Distance
+        ServerPlayNetworking.registerGlobalReceiver(vito.cobblebrain.network.CobblebrainPayloads.PlayerChatListenDistancePayload.TYPE) { payload, context ->
+            context.server().execute {
+                val player: ServerPlayer = context.player()
+                vito.cobblebrain.social.PlayerNicknameManager.setChatListenDistance(player.uuid, payload.distance)
+            }
+        }
+
         // Player Offline Settings
         ServerPlayNetworking.registerGlobalReceiver(vito.cobblebrain.network.CobblebrainPayloads.OfflineSettingsPayload.TYPE) { payload, context ->
             context.server().execute {

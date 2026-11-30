@@ -15,6 +15,8 @@ object CobblebrainClientCommon {
     var activeBackgroundRequestId: String = ""
     var callTeamAction: ((String) -> Unit)? = null
     var sendNicknameToServer: ((String) -> Unit)? = null
+    var sendInteractionRadiusToServer: ((Double) -> Unit)? = null
+    var sendChatListenDistanceToServer: ((Int) -> Unit)? = null
     var sendOfflineSettingsToServer: ((Boolean, Boolean) -> Unit)? = null
     var requestPersonalityList: (() -> Unit)? = null
     var requestPokemonMemories: ((String) -> Unit)? = null
@@ -95,7 +97,7 @@ object CobblebrainClientCommon {
         }
 
         // Standard AI pipeline (when prompt is rebuilt with RELEVANT MEMORIES or retrieval is disabled)
-        AIClientHandler.sendPrompt(prompt).exceptionally { e ->
+        AIClientHandler.sendPrompt(prompt, requestId).exceptionally { e ->
             e.printStackTrace()
             null
         }
@@ -103,7 +105,7 @@ object CobblebrainClientCommon {
 
     fun onSummaryPromptReceived(contextData: String, requestId: String = "") {
         activeRequestId = requestId
-        AIClientHandler.sendSummaryPrompt(contextData)
+        AIClientHandler.sendSummaryPrompt(contextData, requestId)
     }
 
     fun onBackgroundPromptReceived(prompt: String, requestId: String = "") {

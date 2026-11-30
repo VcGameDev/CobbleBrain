@@ -1458,6 +1458,30 @@ object CobblebrainConfigScreen {
             .setTooltip(Component.translatable("cobblebrain.config.manual_action_nav.tooltip"))
             .build()
 
+        val wildPokemonInteractionRadiusEntry = entryBuilder.startDoubleField(
+            Component.translatable("cobblebrain.config.wild_pokemon_interaction_radius").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
+            clientConfig.wildPokemonInteractionRadius
+        ).setDefaultValue(10.0)
+            .setMin(2.0)
+            .setMax(30.0)
+            .setSaveConsumer { value -> clientConfig.wildPokemonInteractionRadius = value.coerceIn(2.0, 30.0) }
+            .setTooltip(Component.translatable("cobblebrain.config.wild_pokemon_interaction_radius.tooltip"))
+            .build()
+
+        val playerChatListenDistanceEntry = entryBuilder.startIntSlider(
+            Component.translatable("cobblebrain.config.player_chat_listen_distance").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
+            clientConfig.playerChatListenDistance.coerceIn(0, 80),
+            0,
+            80
+        ).setDefaultValue(8)
+            .setTextGetter { value ->
+                if (value <= 0) Component.translatable("cobblebrain.config.player_chat_listen_distance.off")
+                else Component.literal("$value")
+            }
+            .setSaveConsumer { value -> clientConfig.playerChatListenDistance = value.coerceIn(0, 80) }
+            .setTooltip(Component.translatable("cobblebrain.config.player_chat_listen_distance.tooltip"))
+            .build()
+
         val anchorOptions = arrayOf(
             "RIGHT_CENTER",
             "RIGHT_TOP",
@@ -1771,16 +1795,6 @@ object CobblebrainConfigScreen {
             .build()
 
 
-        val maxNotableBlocksEntry = entryBuilder.startIntSlider(
-            Component.translatable("cobblebrain.config.max_notable_blocks").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
-            config.maxNotableBlocks,
-            0,
-            20
-        ).setDefaultValue(10)
-            .setSaveConsumer { value -> config.maxNotableBlocks = value }
-            .setTooltip(Component.translatable("cobblebrain.config.max_notable_blocks.tooltip"))
-            .build()
-
         val allowClientPersonalityEditingEntry = entryBuilder.startBooleanToggle(
             Component.literal("Allow Client Personality Editing").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
             getConfigValue(SyncedConfig.allowClientPersonalityEditing, config.allowClientPersonalityEditing)
@@ -1867,14 +1881,6 @@ object CobblebrainConfigScreen {
         ).setDefaultValue(false)
             .setSaveConsumer { value -> config.listenToChat = value }
             .setTooltip(Component.translatable("cobblebrain.config.listen_to_chat.tooltip"))
-            .build()
-
-        val onlyNearbyChatEntry = entryBuilder.startBooleanToggle(
-            Component.literal("Only Nearby Chat").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
-            config.onlyNearbyChat
-        ).setDefaultValue(false)
-            .setSaveConsumer { value -> config.onlyNearbyChat = value }
-            .setTooltip(Component.translatable("cobblebrain.config.only_nearby_chat.tooltip"))
             .build()
 
         val maxStoredMemoriesEntry = entryBuilder.startIntField(
@@ -2170,6 +2176,14 @@ object CobblebrainConfigScreen {
             .setTooltip(Component.translatable("cobblebrain.cap.memories.desc"))
             .build()
 
+        val enablePasturePokemonDialogueEntry = entryBuilder.startBooleanToggle(
+            Component.translatable("cobblebrain.config.pasture_pokemon_dialogue").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
+            config.enablePasturePokemonDialogue
+        ).setDefaultValue(true)
+            .setSaveConsumer { value -> config.enablePasturePokemonDialogue = value }
+            .setTooltip(Component.translatable("cobblebrain.config.pasture_pokemon_dialogue.tooltip"))
+            .build()
+
         val wildPokemonCanBeHostileEntry = entryBuilder.startBooleanToggle(
             Component.literal("Wild Pokémon Hostility").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
             config.wildPokemonCanBeHostile
@@ -2201,6 +2215,92 @@ object CobblebrainConfigScreen {
             .setSaveConsumer { value -> config.allowCustomClientPrompt = value }
             .setTooltip(Component.translatable("cobblebrain.config.allow_custom_client_prompt.tooltip"))
             .build()
+
+        val experimentalSharedPokemonDialogueEntry: AbstractConfigListEntry<*> =
+            object : AbstractConfigListEntry<Boolean>(
+                Component.translatable("cobblebrain.config.experimental_shared_pokemon_dialogue"),
+                false
+            ) {
+                private val initialValue: Boolean = config.experimentalSharedPokemonDialogue
+                private var currentValue: Boolean = initialValue
+
+                private fun isMonolithOff(): Boolean = !monolithModeEntry.value
+                private fun isCustomPromptOff(): Boolean = !allowCustomClientPromptEntry.value
+                private fun isPersonalityEditOff(): Boolean = !allowClientPersonalityEditingEntry.value
+                private fun requirementsMet(): Boolean =
+                    isMonolithOff() && isCustomPromptOff() && isPersonalityEditOff()
+
+                private var button: net.minecraft.client.gui.components.Button =
+                    net.minecraft.client.gui.components.Button.builder(Component.empty()) {
+                        if (isRemoteServer) return@builder
+                        if (!requirementsMet()) {
+                            val currentScreen = Minecraft.getInstance().screen
+                            Minecraft.getInstance().setScreen(
+                                vito.cobblebrain.client.SharedDialogueRequirementsNoticeScreen(
+                                    currentScreen,
+                                    isMonolithOff(),
+                                    isCustomPromptOff(),
+                                    isPersonalityEditOff()
+                                )
+                            )
+                        } else {
+                            currentValue = !currentValue
+                        }
+                    }.bounds(0, 0, 112, 20).build()
+
+                override fun getValue(): Boolean = if (!isRemoteServer && requirementsMet()) currentValue else false
+                override fun getDefaultValue(): Optional<Boolean> = Optional.of(false)
+                override fun isEdited(): Boolean = !isRemoteServer && getValue() != initialValue
+                override fun save() {
+                    if (!isRemoteServer) {
+                        config.experimentalSharedPokemonDialogue = getValue()
+                    }
+                }
+                override fun children(): MutableList<GuiEventListener> = mutableListOf(button)
+                override fun narratables(): MutableList<NarratableEntry> = mutableListOf(button)
+
+                override fun render(
+                    guiGraphics: GuiGraphics,
+                    index: Int,
+                    y: Int,
+                    x: Int,
+                    listWidth: Int,
+                    itemHeight: Int,
+                    mouseX: Int,
+                    mouseY: Int,
+                    isSelected: Boolean,
+                    delta: Float
+                ) {
+                    val met = requirementsMet()
+                    button.active = !isRemoteServer
+                    val labelColor = when {
+                        isRemoteServer -> 0x888888
+                        met -> 0xFFFFFF
+                        else -> 0xFFFF00
+                    }
+                    val labelText = Component.translatable("cobblebrain.config.experimental_shared_pokemon_dialogue")
+                        .withStyle(Style.EMPTY.withColor(TextColor.fromRgb(labelColor)))
+                    guiGraphics.drawString(Minecraft.getInstance().font, labelText, x, y + 6, labelColor)
+
+                    button.message = when {
+                        isRemoteServer -> Component.literal("Server Only").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xAAAAAA)))
+                        !met -> Component.literal("Disabled").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFF5555)))
+                        currentValue -> net.minecraft.network.chat.CommonComponents.GUI_YES.copy().withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0x55FF55)))
+                        else -> net.minecraft.network.chat.CommonComponents.GUI_NO.copy().withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFF5555)))
+                    }
+                    button.x = x + listWidth - 150
+                    button.y = y
+                    renderWithListScissor(guiGraphics, y, itemHeight) {
+                        button.render(guiGraphics, mouseX, mouseY, delta)
+                    }
+                }
+
+                fun getTooltip(): Optional<Array<Component>> {
+                    return Optional.of(arrayOf(Component.translatable("cobblebrain.config.experimental_shared_pokemon_dialogue.tooltip")))
+                }
+
+                override fun getItemHeight(): Int = 24
+            }
 
         val actionManagerButton = makeButtonEntry(Component.translatable("cobblebrain.button.action_manager")) {
             val screen = createActionManagerScreen(Minecraft.getInstance().screen)
@@ -2577,6 +2677,8 @@ object CobblebrainConfigScreen {
             category.entries.add(showActionHudControlsEntry)
             category.entries.add(sttEntry)
             category.entries.add(hidePersonalityCreationEntry)
+            category.entries.add(wildPokemonInteractionRadiusEntry)
+            category.entries.add(playerChatListenDistanceEntry)
             category.entries.add(offlineModeEntry)
             category.entries.add(offlineTalkModeEntry)
             /*
@@ -2599,6 +2701,7 @@ object CobblebrainConfigScreen {
             category.entries.add(spontaneousDialogueChanceEntry)
             category.entries.add(wildPokemonTalkChanceEntry)
             category.entries.add(wildQuestChanceEntry)
+            category.entries.add(enablePasturePokemonDialogueEntry)
             category.entries.add(scheduleRaidEntry)
             category.entries.add(forceOfflineModeEntry)
             category.entries.add(disableWelcomeMessageEntry)
@@ -2612,7 +2715,6 @@ object CobblebrainConfigScreen {
             category.entries.add(decreaseFriendshipEntry)
             category.entries.add(increaseFriendshipEntry)
             category.entries.add(showFriendshipEntry)
-            category.entries.add(maxNotableBlocksEntry)
 
             addServerSubtitle("ACTIONS MANAGER (SERVER)")
             category.entries.add(actionManagerButton)
@@ -2655,6 +2757,8 @@ object CobblebrainConfigScreen {
             category.entries.add(actionHudOffsetYEntry)
             category.entries.add(showActionHudControlsEntry)
             category.entries.add(psychicTranslationEntry)
+            category.entries.add(wildPokemonInteractionRadiusEntry)
+            category.entries.add(playerChatListenDistanceEntry)
             category.entries.add(sttEntry)
             category.entries.add(hidePersonalityCreationEntry)
 
@@ -2687,6 +2791,7 @@ object CobblebrainConfigScreen {
             category.entries.add(spontaneousDialogueChanceEntry)
             category.entries.add(wildPokemonTalkChanceEntry)
             category.entries.add(wildQuestChanceEntry)
+            category.entries.add(enablePasturePokemonDialogueEntry)
             category.entries.add(scheduleRaidEntry)
             category.entries.add(forceOfflineModeEntry)
             category.entries.add(disableWelcomeMessageEntry)
@@ -2698,7 +2803,6 @@ object CobblebrainConfigScreen {
             category.entries.add(decreaseFriendshipEntry)
             category.entries.add(increaseFriendshipEntry)
             category.entries.add(showFriendshipEntry)
-            category.entries.add(maxNotableBlocksEntry)
 
             addServerSubtitle("ACTIONS MANAGER (SERVER)")
             category.entries.add(actionManagerButton)
@@ -2709,11 +2813,11 @@ object CobblebrainConfigScreen {
             category.entries.add(makeDescriptionEntry("or the world, use with CAUTION.", 0xFFA500, 12))
             category.entries.add(makeSpacer(8))
             category.entries.add(monolithModeEntry)
+            category.entries.add(experimentalSharedPokemonDialogueEntry)
             category.entries.add(characteristicsEntry)
             category.entries.add(wildPokemonCanBeHostileEntry)
             category.entries.add(hostileDamageMultiplierEntry)
             category.entries.add(outputApril1Entry)
-            category.entries.add(onlyNearbyChatEntry)
             category.entries.add(makeSpacer(24))
         } else {
             category.entries.add(makeSubtitleEntry("AI CONFIGURATION", 0xFFFF00))
@@ -2742,6 +2846,8 @@ object CobblebrainConfigScreen {
 
             category.entries.add(selectedLanguageEntry)
             category.entries.add(psychicTranslationEntry)
+            category.entries.add(wildPokemonInteractionRadiusEntry)
+            category.entries.add(playerChatListenDistanceEntry)
             category.entries.add(sttEntry)
             category.entries.add(hidePersonalityCreationEntry)
             category.entries.add(manualActionNavEntry)
@@ -2781,6 +2887,7 @@ object CobblebrainConfigScreen {
             category.entries.add(spontaneousDialogueChanceEntry)
             category.entries.add(wildPokemonTalkChanceEntry)
             category.entries.add(wildQuestChanceEntry)
+            category.entries.add(enablePasturePokemonDialogueEntry)
             category.entries.add(lowTokenModeEntry)
             category.entries.add(scheduleRaidEntry)
             category.entries.add(forceOfflineModeEntry)
@@ -2793,7 +2900,6 @@ object CobblebrainConfigScreen {
             category.entries.add(decreaseFriendshipEntry)
             category.entries.add(increaseFriendshipEntry)
             category.entries.add(showFriendshipEntry)
-            category.entries.add(maxNotableBlocksEntry)
 
             addServerSubtitle("ACTIONS MANAGER (SERVER)")
             category.entries.add(actionManagerButton)
@@ -2833,11 +2939,11 @@ object CobblebrainConfigScreen {
             category.entries.add(makeDescriptionEntry("or the world, use with CAUTION.", 0xFFA500, 12))
             category.entries.add(makeSpacer(8))
             category.entries.add(monolithModeEntry)
+            category.entries.add(experimentalSharedPokemonDialogueEntry)
             category.entries.add(characteristicsEntry)
             category.entries.add(wildPokemonCanBeHostileEntry)
             category.entries.add(hostileDamageMultiplierEntry)
             category.entries.add(outputApril1Entry)
-            category.entries.add(onlyNearbyChatEntry)
             category.entries.add(makeSpacer(24))
         }
 
@@ -2913,6 +3019,8 @@ object CobblebrainConfigScreen {
             }
             val syncName = clientConfig.preferredName.ifBlank { Minecraft.getInstance().user.name }
             CobblebrainClientCommon.sendNicknameToServer?.invoke(syncName)
+            CobblebrainClientCommon.sendInteractionRadiusToServer?.invoke(clientConfig.wildPokemonInteractionRadius)
+            CobblebrainClientCommon.sendChatListenDistanceToServer?.invoke(clientConfig.playerChatListenDistance)
             CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
                 clientConfig.offlineMode || effectiveForceOfflineMode(),
                 clientConfig.offlineTalkMode
