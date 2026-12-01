@@ -573,7 +573,7 @@ object DialogueSystem {
 
     private fun markBattleQuestStarted(
         player: ServerPlayer,
-        enemyPokemon: List<com.cobblemon.mod.common.pokemon.Pokemon>
+        enemyPokemon: List<Pokemon>
     ) {
         if (enemyPokemon.isEmpty()) return
         var changed = false
@@ -1176,7 +1176,9 @@ object DialogueSystem {
             val activeQuests = CobblebrainWorldSave.getActiveQuests(player)
             val hasActiveQuest = activeQuests.any { it.get("status")?.asString == "IN_PROGRESS" }
             if (!hasActiveQuest) {
-                val trulyWildNearby = worldCtx.nearbyPokemonEntities.filter { isTrulyWildPokemonEntity(it) }
+                val trulyWildNearby = worldCtx.nearbyPokemonEntities.filter {
+                    isTrulyWildPokemonEntity(it) && !CobblebrainWorldSave.isWildGiverBusy(it)
+                }
                 if (trulyWildNearby.isNotEmpty() && Random.nextDouble() <= config.wildQuestChance) {
                     val giverEntity = trulyWildNearby.random()
                     val giverName = giverEntity.pokemon.nickname?.string ?: giverEntity.pokemon.species.name
@@ -1190,7 +1192,7 @@ object DialogueSystem {
                                 Component.translatable("cobblebrain.quest.started.advice", giverName, issue)
                                     .withStyle(ChatFormatting.YELLOW)
                             )
-                            questPromptDirective = "\n\nIMPORTANT: $giverName has just started an ADVICE quest about '$issue'! It wants advice or guidance from ${player.name.string}. Express this concern and ask for advice naturally in dialogue!"
+                            questPromptDirective = "\n\n[QUEST EVENT]\n$giverName has just started an ADVICE quest about '$issue'. It wants advice or guidance from ${player.name.string}. Express this concern and ask for advice naturally in dialogue."
                         }
                         1 -> {
                             CobblebrainWorldSave.createItemQuest(player, giverEntity)
@@ -1201,7 +1203,7 @@ object DialogueSystem {
                                 Component.translatable("cobblebrain.quest.started.item", giverName)
                                     .withStyle(ChatFormatting.YELLOW)
                             )
-                            questPromptDirective = "\n\nIMPORTANT: $giverName has just started an ITEM quest! It urgently needs ${player.name.string} to gather x$amount $targetItem! Ask the player for this help naturally in dialogue!"
+                            questPromptDirective = "\n\n[QUEST EVENT]\n$giverName has just started an ITEM quest and would like ${player.name.string} to help gather x$amount $targetItem. Mention this request naturally in dialogue."
                         }
                         2 -> {
                             CobblebrainWorldSave.createBattleQuest(player, giverEntity)
@@ -1211,7 +1213,7 @@ object DialogueSystem {
                                 Component.translatable("cobblebrain.quest.started.battle", giverName)
                                     .withStyle(ChatFormatting.YELLOW)
                             )
-                            questPromptDirective = "\n\nIMPORTANT: $giverName has just started a BATTLE quest! It wants ${player.name.string} to defeat a wild $targetSpecies in a Pokémon battle! Explain why and challenge/ask the player naturally in dialogue!"
+                            questPromptDirective = "\n\n[QUEST EVENT]\n$giverName has just started a BATTLE quest and wants ${player.name.string} to defeat a wild $targetSpecies in a Pokémon battle. Explain why and ask the player naturally in dialogue."
                         }
                         3 -> {
                             CobblebrainWorldSave.createTreasureQuest(player, giverEntity)
@@ -1222,7 +1224,7 @@ object DialogueSystem {
                                 Component.translatable("cobblebrain.quest.started.treasure", giverName)
                                     .withStyle(ChatFormatting.YELLOW)
                             )
-                            questPromptDirective = "\n\nIMPORTANT: $giverName has just started a TREASURE quest! A lost item storage is hidden near ($tx, $tz)! Ask ${player.name.string} for help finding it naturally in dialogue!"
+                            questPromptDirective = "\n\n[QUEST EVENT]\n$giverName has just started a TREASURE quest: a lost item storage is hidden near ($tx, $tz). Ask ${player.name.string} for help finding it naturally in dialogue."
                         }
                     }
                 }
@@ -2169,12 +2171,34 @@ object DialogueSystem {
             ?: return null
         val targetUuid = runCatching { UUID.fromString(targetIdStr) }.getOrNull() ?: return null
         return PokemonQuery.getAllPokemon(player).firstOrNull { it.uuid == targetUuid }
-            ?: com.cobblemon.mod.common.Cobblemon.storage.getPC(player).firstOrNull { it.uuid == targetUuid }
+            ?: Cobblemon.storage.getPC(player).firstOrNull { it.uuid == targetUuid }
     }
 
-    fun validateQuestGiversOnPlayerJoin(server: MinecraftServer, player: ServerPlayer) {
+    fun scheduleValidateQuestGiversOnPlayerJoin(server: MinecraftServer, player: ServerPlayer) {
+        val playerUuid = player.uuid
+        vito.cobblebrain.engine.TickManager.schedule(60) {
+            val livePlayer = server.playerList.getPlayer(playerUuid) ?: return@schedule
+            if (livePlayer.isRemoved || !livePlayer.connection.isAcceptingMessages) return@schedule
+            val notifiedActive = mutableSetOf<String>()
+            val needsRetry = validateQuestGiversOnPlayerJoin(server, livePlayer, allowDefer = true, notifiedActive = notifiedActive)
+            if (needsRetry) {
+                vito.cobblebrain.engine.TickManager.schedule(80) {
+                    val retryPlayer = server.playerList.getPlayer(playerUuid) ?: return@schedule
+                    if (retryPlayer.isRemoved || !retryPlayer.connection.isAcceptingMessages) return@schedule
+                    validateQuestGiversOnPlayerJoin(server, retryPlayer, allowDefer = false, notifiedActive = notifiedActive)
+                }
+            }
+        }
+    }
+
+    fun validateQuestGiversOnPlayerJoin(
+        server: MinecraftServer,
+        player: ServerPlayer,
+        allowDefer: Boolean = false,
+        notifiedActive: MutableSet<String> = mutableSetOf()
+    ): Boolean {
         val data = CobblebrainWorldSave.data
-        if (!data.has("quests")) return
+        if (!data.has("quests")) return false
 
         val questsRoot = data.getAsJsonObject("quests")
 
@@ -2185,6 +2209,7 @@ object DialogueSystem {
         val playerChunk = player.chunkPosition()
         val radius = 3
         val playerLevel = player.serverLevel()
+        var deferredAny = false
 
         // Validate secondary quests
         val secondaryArray = questsRoot.getAsJsonArray("active_secondary")
@@ -2196,13 +2221,16 @@ object DialogueSystem {
                 if (questObj.get("status").asString != "IN_PROGRESS") continue
                 if (questObj.get("ownerUuid").asString != player.uuid.toString()) continue
 
+                val giverUuidStr = questObj.get("giverUuid").asString
                 if (findCapturedQuestGiver(player, questObj) != null) {
-                    val giverName = CobblebrainWorldSave.getGiverNameFromQuest(questObj)
-                    player.sendSystemMessage(Component.translatable("cobblebrain.quest.still_active", giverName).withStyle(ChatFormatting.GREEN))
+                    if (notifiedActive.add(giverUuidStr)) {
+                        val giverName = CobblebrainWorldSave.getGiverNameFromQuest(questObj)
+                        player.sendSystemMessage(Component.translatable("cobblebrain.quest.still_active", giverName).withStyle(ChatFormatting.GREEN))
+                    }
                     continue
                 }
 
-                val giverUuid = try { UUID.fromString(questObj.get("giverUuid").asString) } catch (e: Exception) { continue }
+                val giverUuid = try { UUID.fromString(giverUuidStr) } catch (e: Exception) { continue }
                 val giverEntity = server.allLevels.firstNotNullOfOrNull { it.getEntity(giverUuid) }
 
                 if (giverEntity is PokemonEntity && giverEntity.level() == playerLevel) {
@@ -2210,10 +2238,18 @@ object DialogueSystem {
                     val dx = giverChunk.x - playerChunk.x
                     val dz = giverChunk.z - playerChunk.z
                     if (kotlin.math.abs(dx) <= radius && kotlin.math.abs(dz) <= radius && playerLevel.hasChunk(giverChunk.x, giverChunk.z)) {
-                        val giverName = giverEntity.pokemon.nickname?.string ?: giverEntity.pokemon.species.resourceIdentifier.path
-                        player.sendSystemMessage(Component.translatable("cobblebrain.quest.still_active", giverName).withStyle(ChatFormatting.GREEN))
+                        CobblebrainWorldSave.startFollowingPlayer(giverEntity, player)
+                        if (notifiedActive.add(giverUuidStr)) {
+                            val giverName = giverEntity.pokemon.nickname?.string ?: giverEntity.pokemon.species.resourceIdentifier.path
+                            player.sendSystemMessage(Component.translatable("cobblebrain.quest.still_active", giverName).withStyle(ChatFormatting.GREEN))
+                        }
                         continue
                     }
+                }
+
+                if (allowDefer) {
+                    deferredAny = true
+                    continue
                 }
 
                 iterator.remove()
@@ -2230,14 +2266,19 @@ object DialogueSystem {
             val giverUuid = try { UUID.fromString(storyObj.get("giverUuid").asString) } catch (e: Exception) { null }
             val giverEntity = giverUuid?.let { id -> server.allLevels.firstNotNullOfOrNull { it.getEntity(id) } }
             if (giverEntity !is PokemonEntity && findCapturedQuestGiver(player, storyObj) == null) {
-                storyObj.addProperty("status", "ENF")
-                abandonedArray.add(storyObj)
-                questsRoot.add("active_story", JsonObject())
-                player.sendSystemMessage(Component.translatable("cobblebrain.quest.story_abandoned").withStyle(ChatFormatting.YELLOW))
+                if (allowDefer) {
+                    deferredAny = true
+                } else {
+                    storyObj.addProperty("status", "ENF")
+                    abandonedArray.add(storyObj)
+                    questsRoot.add("active_story", JsonObject())
+                    player.sendSystemMessage(Component.translatable("cobblebrain.quest.story_abandoned").withStyle(ChatFormatting.YELLOW))
+                }
             }
         }
 
         CobblebrainWorldSave.save()
+        return deferredAny
     }
 
     fun validateItemQuests(server: MinecraftServer) {
@@ -2368,7 +2409,7 @@ object DialogueSystem {
         if (level.server.tickCount % 40 != 0) return
         if (quest.get("battleDefeated")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) return
 
-        val inBattle = com.cobblemon.mod.common.battles.BattleRegistry.getBattleByParticipatingPlayer(player) != null
+        val inBattle = BattleRegistry.getBattleByParticipatingPlayer(player) != null
         if (!inBattle && quest.get("battleStarted")?.takeIf { it.isJsonPrimitive }?.asBoolean == true) {
             quest.addProperty("battleStarted", false)
         }
@@ -3120,7 +3161,7 @@ object DialogueSystem {
 
     fun selectRecommendedTopics(
         player: ServerPlayer,
-        context: vito.cobblebrain.sensors.WorldContext,
+        context: WorldContext,
         activePokemon: List<Pokemon>,
         recentEvents: List<String>,
         memories: List<Memory>
@@ -4114,15 +4155,24 @@ object DialogueSystem {
         if (sharedOtherEntities.isEmpty()) return
         val reverseAliases = reversePokemonAliasMap[speaker.uuid] ?: emptyMap()
         val speakerPreferred = PlayerNicknameManager.get(speaker.uuid, speaker.name.string)
+        val speakerLabel = if (speakerPreferred.equals(speaker.name.string, ignoreCase = true)) {
+            speakerPreferred
+        } else {
+            "$speakerPreferred (${speaker.name.string})"
+        }
 
         sb.appendLine("[OTHER TRAINERS' ACTIVE POKEMON]")
-        sb.appendLine("(Shared multiplayer dialogue: these active Pokémon belong to other nearby trainers. They CAN speak and interact in dialogue alongside your team, but CANNOT execute # actions. Note: [ABOUT THE PLAYER] describes ONLY $speakerPreferred, NOT these other trainers.)")
+        sb.appendLine("(Shared multiplayer dialogue: these active Pokémon belong to other nearby trainers. They CAN speak and interact in dialogue alongside your team, but CANNOT execute # actions. Note: [ABOUT THE PLAYER] describes ONLY $speakerLabel, NOT these other trainers.)")
         sharedOtherEntities.forEach { entity ->
             val p = entity.pokemon
             val rawBaseName = p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
             val displayName = reverseAliases[p.uuid] ?: rawBaseName
             val ownerPlayer = p.getOwnerUUID()?.let { speaker.server.playerList.getPlayer(it) }
-            val ownerName = ownerPlayer?.let { PlayerNicknameManager.get(it.uuid, it.name.string) } ?: "another trainer"
+            val ownerName = ownerPlayer?.let {
+                val preferred = PlayerNicknameManager.get(it.uuid, it.name.string)
+                val username = it.name.string
+                if (preferred.equals(username, ignoreCase = true)) preferred else "$preferred ($username)"
+            } ?: "another trainer"
 
             val parts = mutableListOf<String>()
             parts += "Name: $displayName"
@@ -4164,7 +4214,7 @@ object DialogueSystem {
         forcedRelevantMemory: String? = null,
         recommendedTopics: List<String>? = null
     ): String {
-        lastPlayerMessage[player.uuid] = if (recommendedTopics != null) "[SPONTANEOUS DIALOGUE]" else moreText
+        lastPlayerMessage[player.uuid] = if (recommendedTopics != null) "[SPONTANEOUS DIALOGUE]" else moreText.substringBefore("[QUEST EVENT]").trim()
         val shoulderPokemon = PokemonQuery.getAllPokemon(player)
             .filter {
                 it.currentHealth > 0 && !PokemonQuery.isPokemonSleeping(it) && PokemonQuery.isShoulderMounted(player, it)
@@ -4358,6 +4408,7 @@ object DialogueSystem {
             val activeQuests = CobblebrainWorldSave.getActiveQuests(player)
             if (activeQuests.isNotEmpty() && config.outputQuests) {
                 appendLine("[ACTIVE QUESTS]")
+                appendLine("(Context only — mention active quests naturally when relevant or fitting a Pokémon's personality, without repeating them on every turn.)")
                 activeQuests.forEach { q ->
                     val type = q.get("type").asString
                     val summary = q.get("questSummary")?.asString ?: "No summary"
@@ -4531,7 +4582,11 @@ object DialogueSystem {
                     val ownerUuid = poke.getOwnerUUID() ?: entity.tethering?.playerId
                     val ownerPlayer = ownerUuid?.let { player.server.playerList.getPlayer(it) }
                     val ownerName = when {
-                        ownerPlayer != null -> PlayerNicknameManager.get(ownerPlayer.uuid, ownerPlayer.name.string)
+                        ownerPlayer != null -> {
+                            val preferred = PlayerNicknameManager.get(ownerPlayer.uuid, ownerPlayer.name.string)
+                            val username = ownerPlayer.name.string
+                            if (preferred.equals(username, ignoreCase = true)) preferred else "$preferred ($username)"
+                        }
                         !entity.tethering?.playerName.isNullOrBlank() -> entity.tethering!!.playerName
                         else -> "another trainer"
                     }
@@ -4937,7 +4992,7 @@ object DialogueSystem {
         forcedRelevantMemory: String? = null,
         recommendedTopics: List<String>? = null
     ): String {
-        lastPlayerMessage[player.uuid] = if (recommendedTopics != null) "[SPONTANEOUS DIALOGUE]" else moreText
+        lastPlayerMessage[player.uuid] = if (recommendedTopics != null) "[SPONTANEOUS DIALOGUE]" else moreText.substringBefore("[QUEST EVENT]").trim()
         if (config.optimizedMode) {
             return buildForegroundPrompt(player, pokemons, moreText, forcedRelevantMemory, recommendedTopics)
         }
@@ -5338,6 +5393,7 @@ object DialogueSystem {
             val activeQuests = CobblebrainWorldSave.getActiveQuests(player)
             if (activeQuests.isNotEmpty() && config.outputQuests) {
                 appendLine("[ACTIVE QUESTS]")
+                appendLine("(Context only — mention active quests naturally when relevant or fitting a Pokémon's personality, without repeating them on every turn.)")
                 activeQuests.forEach { q ->
                     val type = q.get("type").asString
                     val summary = q.get("questSummary")?.asString ?: "No summary"
@@ -5545,7 +5601,9 @@ object DialogueSystem {
                 appendLine()
             }
 
-            val trulyWildEntities = context.nearbyPokemonEntities.filter { isTrulyWildPokemonEntity(it) }
+            val trulyWildEntities = context.nearbyPokemonEntities.filter {
+                isTrulyWildPokemonEntity(it) && !CobblebrainWorldSave.isWildGiverBusy(it)
+            }
             if (config.wildPokemonTalkChance > 0.0
                 && Random.nextDouble() <= config.wildPokemonTalkChance
                 && trulyWildEntities.isNotEmpty()
@@ -6445,7 +6503,9 @@ object DialogueSystem {
 
         val level = player.serverLevel()
         val worldCtx = collectWorldContext(player)
-        val nearbyWild = worldCtx.nearbyPokemonEntities.filter { isTrulyWildPokemonEntity(it) }
+        val nearbyWild = worldCtx.nearbyPokemonEntities.filter {
+            isTrulyWildPokemonEntity(it) && !CobblebrainWorldSave.isWildGiverBusy(it)
+        }
 
         val targetUuid = pokemonAliasMap[player.uuid]?.get(rawPokeName)
         val cleanName = rawPokeName.substringBefore("#").substringBefore("_").trim()

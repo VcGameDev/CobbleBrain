@@ -40,6 +40,14 @@ dependencies {
     // Cobblemon
     modImplementation("com.cobblemon:fabric:${property("cobblemon_version")}")
 
+    // Cobblemon Showdown (GraalJS / ICU4J) dev runtime dependencies for Fabric runServer
+    modRuntimeOnly("org.graalvm.js:js:22.3.0")
+    modRuntimeOnly("org.graalvm.sdk:graal-sdk:22.3.0")
+    modRuntimeOnly("org.graalvm.regex:regex:22.3.0")
+    modRuntimeOnly("org.graalvm.truffle:truffle-api:22.3.0")
+    modRuntimeOnly("com.ibm.icu:icu4j:71.1")
+    "minecraftServerLibraries"("com.ibm.icu:icu4j:71.1")
+
     // UI mods
     modImplementation("com.terraformersmc:modmenu:${property("modmenu_version")}")
     modImplementation("me.shedaniel.cloth:cloth-config-fabric:${property("cloth_config_version")}")

@@ -165,7 +165,11 @@ fun collectWorldContext(player: ServerPlayer): WorldContext {
             val ownerUuid = poke.getOwnerUUID() ?: entity.tethering?.playerId
             val ownerPlayer = ownerUuid?.let { level.server.playerList.getPlayer(it) }
             val ownerName = when {
-                ownerPlayer != null -> vito.cobblebrain.social.PlayerNicknameManager.get(ownerPlayer.uuid, ownerPlayer.name.string)
+                ownerPlayer != null -> {
+                    val preferred = vito.cobblebrain.social.PlayerNicknameManager.get(ownerPlayer.uuid, ownerPlayer.name.string)
+                    val username = ownerPlayer.name.string
+                    if (preferred.equals(username, ignoreCase = true)) preferred else "$preferred ($username)"
+                }
                 !entity.tethering?.playerName.isNullOrBlank() -> entity.tethering!!.playerName
                 else -> "another trainer"
             }

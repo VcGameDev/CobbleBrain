@@ -853,6 +853,8 @@ class AiCustomizationScreen(
         val itemH = 18
         val availableH = listBottom - listTop
         val visibleCount = (availableH / itemH).coerceAtLeast(1)
+        val hasSidebarScroll = workingProfiles.size > visibleCount
+        val itemRight = if (hasSidebarScroll) sidebarX + sidebarW - 9 else sidebarX + sidebarW - 2
 
         // Profile items
         for (i in 0 until visibleCount) {
@@ -863,23 +865,23 @@ class AiCustomizationScreen(
             val isSelected = (idx == selectedProfileIndex)
             val isActive = (p.id == activeProfileId)
 
-            val isHovered = mouseX in (sidebarX + 2)..(sidebarX + sidebarW - 2) && mouseY in itemY..(itemY + itemH - 2)
+            val isHovered = mouseX in (sidebarX + 2)..itemRight && mouseY in itemY..(itemY + itemH - 2)
             val bgCol = when {
                 isSelected -> 0xFF1D4ED8.toInt()
                 isHovered -> 0xFF252B36.toInt()
                 else -> 0xFF14161D.toInt()
             }
 
-            guiGraphics.fill(sidebarX + 2, itemY, sidebarX + sidebarW - 2, itemY + itemH - 2, bgCol)
+            guiGraphics.fill(sidebarX + 2, itemY, itemRight, itemY + itemH - 2, bgCol)
             if (isSelected) {
-                guiGraphics.renderOutline(sidebarX + 2, itemY, sidebarW - 4, itemH - 2, 0xFF38BDF8.toInt())
+                guiGraphics.renderOutline(sidebarX + 2, itemY, itemRight - (sidebarX + 2), itemH - 2, 0xFF38BDF8.toInt())
             }
 
             if (isActive) {
                 guiGraphics.fill(sidebarX + 2, itemY, sidebarX + 5, itemY + itemH - 2, 0xFF22C55E.toInt())
             }
 
-            val maxTextW = sidebarW - 24
+            val maxTextW = if (hasSidebarScroll) sidebarW - 31 else sidebarW - 24
             val displayName = font.plainSubstrByWidth(p.name, maxTextW)
             val textCol = when {
                 isActive && isSelected -> 0xAAFFAA
@@ -890,18 +892,18 @@ class AiCustomizationScreen(
             guiGraphics.drawString(font, displayName, if (isActive) sidebarX + 7 else sidebarX + 5, itemY + 4, textCol, isActive)
 
             if (isActive) {
-                guiGraphics.drawString(font, "▶", sidebarX + sidebarW - 13, itemY + 4, 0x55FF55, true)
+                guiGraphics.drawString(font, "▶", itemRight - 11, itemY + 4, 0x55FF55, true)
             }
         }
 
         // Scrollbar - Sidebar
-        if (workingProfiles.size > visibleCount) {
+        if (hasSidebarScroll) {
             val scrollTrackH = listBottom - listTop
             val thumbH = ((visibleCount.toFloat() / workingProfiles.size) * scrollTrackH).toInt().coerceAtLeast(12)
             val maxScroll = workingProfiles.size - visibleCount
             val thumbY = listTop + ((sidebarScrollOffset.toFloat() / maxScroll) * (scrollTrackH - thumbH)).toInt()
-            val barX = sidebarX + sidebarW - 4
-            val barW = 3
+            val barW = 6
+            val barX = sidebarX + sidebarW - barW - 1
             val isThumbHovered = mouseX in (barX - 2)..(barX + barW + 2) && mouseY in thumbY..(thumbY + thumbH)
             val thumbCol = if (isDraggingSidebarVScroll || isThumbHovered) 0xFF7DD3FC.toInt() else 0xFF38BDF8.toInt()
             guiGraphics.fill(barX, listTop, barX + barW, listBottom, 0xFF262A34.toInt())
@@ -1313,13 +1315,14 @@ class AiCustomizationScreen(
 
         // Click on Sidebar Vertical Scrollbar
         val visibleSidebarCount = ((listBottom - listTop) / itemH).coerceAtLeast(1)
-        if (button == 0 && workingProfiles.size > visibleSidebarCount) {
+        val hasSidebarScroll = workingProfiles.size > visibleSidebarCount
+        if (button == 0 && hasSidebarScroll) {
             val maxScroll = workingProfiles.size - visibleSidebarCount
             val scrollTrackH = listBottom - listTop
             val thumbH = ((visibleSidebarCount.toFloat() / workingProfiles.size) * scrollTrackH).toInt().coerceAtLeast(12)
-            val barX = sidebarX + sidebarW - 4
-            val barW = 3
-            if (mouseX >= barX - 4 && mouseX <= sidebarX + sidebarW + 2 && mouseY >= listTop && mouseY <= listBottom) {
+            val barW = 6
+            val barX = sidebarX + sidebarW - barW - 1
+            if (mouseX >= barX - 2 && mouseX <= sidebarX + sidebarW + 2 && mouseY >= listTop && mouseY <= listBottom) {
                 val clickProgress = ((mouseY - listTop - (thumbH / 2.0)) / (scrollTrackH - thumbH)).coerceIn(0.0, 1.0)
                 sidebarScrollOffset = Math.round(clickProgress * maxScroll).toInt()
                 isDraggingSidebarVScroll = true
@@ -1328,7 +1331,8 @@ class AiCustomizationScreen(
         }
 
         // Click on Sidebar Profile
-        if (button == 0 && mouseX >= sidebarX + 2 && mouseX <= sidebarX + sidebarW - 2 && mouseY >= listTop && mouseY <= listBottom) {
+        val sidebarItemRight = if (hasSidebarScroll) sidebarX + sidebarW - 9 else sidebarX + sidebarW - 2
+        if (button == 0 && mouseX >= sidebarX + 2 && mouseX <= sidebarItemRight && mouseY >= listTop && mouseY <= listBottom) {
             val clickedRow = ((mouseY - listTop) / itemH).toInt()
             val targetIdx = clickedRow + sidebarScrollOffset
             if (targetIdx in workingProfiles.indices && targetIdx != selectedProfileIndex) {

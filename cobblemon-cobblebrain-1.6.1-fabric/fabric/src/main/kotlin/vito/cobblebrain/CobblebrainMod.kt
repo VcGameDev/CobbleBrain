@@ -281,7 +281,7 @@ object CobblebrainMod : ModInitializer {
         ServerPlayConnectionEvents.JOIN.register { handler, _, server ->
             val player = handler.player
             CobblebrainNetworkingFabric.sendConfig(player)
-            DialogueSystem.validateQuestGiversOnPlayerJoin(server, player)
+            DialogueSystem.scheduleValidateQuestGiversOnPlayerJoin(server, player)
 
             // Sync cooldowns for player
             vito.cobblebrain.sensors.PokemonCommands.syncCooldowns(player)

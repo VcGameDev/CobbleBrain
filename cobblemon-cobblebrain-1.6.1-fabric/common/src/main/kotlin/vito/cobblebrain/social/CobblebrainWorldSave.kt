@@ -382,12 +382,39 @@ object CobblebrainWorldSave {
         }
     }
 
-    private fun startFollowingPlayer(giver: PokemonEntity, player: ServerPlayer) {
+    fun isWildGiverBusy(giver: PokemonEntity): Boolean {
+        ensureQuestsInitialized()
+        val entityUuidStr = giver.uuid.toString()
+        val pokemonUuidStr = giver.pokemon.uuid.toString()
+        val allActive = getSecondaryQuestsForAll()
+        for (el in allActive) {
+            if (!el.isJsonObject) continue
+            val obj = el.asJsonObject
+            if (obj.get("status")?.takeIf { it.isJsonPrimitive }?.asString != "IN_PROGRESS") continue
+            val qGiverUuid = obj.get("giverUuid")?.takeIf { it.isJsonPrimitive }?.asString
+            val qGiverPokemonUuid = obj.get("giverPokemonUuid")?.takeIf { it.isJsonPrimitive }?.asString
+            if (qGiverUuid == entityUuidStr || qGiverPokemonUuid == pokemonUuidStr) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun startFollowingPlayer(giver: PokemonEntity, player: ServerPlayer) {
         if (vito.cobblebrain.sensors.isPokemonEntitySleeping(giver)) {
             vito.cobblebrain.sensors.stopRestAndSleep(giver.pokemon, giver, player.server)
         }
-        // If already following, don't add another goal
-        if (followers.containsKey(giver.uuid.toString())) return
+        // If already following the exact same live entity and player, don't add another goal;
+        // otherwise replace stale references (e.g. after player rejoin or chunk reload).
+        val key = giver.uuid.toString()
+        val existing = followers[key]
+        if (existing != null) {
+            if (existing.first === giver && existing.second === player && !existing.first.isRemoved && !existing.second.isRemoved) {
+                return
+            }
+            MobBridge.removeGoal?.invoke(existing.first, existing.third)
+            followers.remove(key)
+        }
 
         giver.setPersistenceRequired()
         giver.isNoAi = false
@@ -396,7 +423,7 @@ object CobblebrainWorldSave {
         val addGoal = MobBridge.addGoal ?: return
         addGoal(giver, 1, goal)
 
-        followers[giver.uuid.toString()] = Triple(giver, player, goal)
+        followers[key] = Triple(giver, player, goal)
     }
 
     fun getSecondaryQuestsForAll(): JsonArray {
