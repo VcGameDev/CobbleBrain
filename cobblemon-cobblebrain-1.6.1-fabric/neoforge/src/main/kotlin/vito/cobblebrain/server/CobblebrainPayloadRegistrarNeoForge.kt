@@ -163,6 +163,21 @@ object CobblebrainPayloadRegistrarNeoForge {
         }
 
         registrar.playToServer(
+            CobblebrainPayloads.PlayerDialogueTriggersPayload.TYPE,
+            CobblebrainPayloads.PlayerDialogueTriggersPayload.CODEC
+        ) { payload, context ->
+            val player = context.player() as? ServerPlayer ?: return@playToServer
+
+            context.enqueueWork {
+                vito.cobblebrain.social.PlayerNicknameManager.setDialogueTriggers(
+                    player.uuid,
+                    payload.dialogueOnBattle,
+                    payload.dialogueOnDamage
+                )
+            }
+        }
+
+        registrar.playToServer(
             CobblebrainPayloads.OfflineSettingsPayload.TYPE,
             CobblebrainPayloads.OfflineSettingsPayload.CODEC
         ) { payload, context ->

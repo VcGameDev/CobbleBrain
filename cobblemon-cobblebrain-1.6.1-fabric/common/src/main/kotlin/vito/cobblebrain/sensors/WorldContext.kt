@@ -92,6 +92,7 @@ fun collectWorldContext(player: ServerPlayer): WorldContext {
     val sensoryData = SensoryScanner.scan(player)
 
     val terrainHint = when {
+        sensoryData.isMidAirHigh || sensoryData.isHighAboveDrop -> "high in the sky"
         sensoryData.structureName != null -> "inside ${sensoryData.structureName}"
         sensoryData.environmentType == "cave" -> "inside a cave"
         sensoryData.environmentType == "house/room" -> "inside a house"
@@ -286,12 +287,15 @@ data class SensoryData(
     val ceilingDistance: Int = 0,
     val skyLight: Int = 15,
     val blockLight: Int = 0,
+    val lightingHint: String = "Moderate light",
     val isRainingOutside: Boolean = false,
     val isDirectlyRainingOnPlayer: Boolean = false,
     val environmentType: String = "open terrain",
     val structureName: String? = null,
     val notableBlocks: List<String> = emptyList(),
-    val dominantBlocks: List<String> = emptyList()
+    val dominantBlocks: List<String> = emptyList(),
+    val isMidAirHigh: Boolean = false,
+    val isHighAboveDrop: Boolean = false
 ) {
     fun toPromptString(lowTokenMode: Boolean = false): String {
         val lines = mutableListOf<String>()
@@ -301,7 +305,7 @@ data class SensoryData(
             isSheltered -> "Blocked (sheltered overhead)"
             else -> "Open Sky"
         }
-        lines += "Shelter: $shelterDesc | Sky Light: $skyLight, Block Light: $blockLight"
+        lines += "Shelter: $shelterDesc | Light: $lightingHint"
 
         val envParts = mutableListOf<String>()
         if (structureName != null) {
@@ -324,6 +328,11 @@ data class SensoryData(
         }
         if (envFeel != null) {
             envParts += envFeel
+        }
+        if (isMidAirHigh) {
+            envParts += "High in mid-air (far above the ground)"
+        } else if (isHighAboveDrop) {
+            envParts += "Elevated platform/structure high above open air below"
         }
         if (envParts.isNotEmpty()) {
             lines += "Environment: ${envParts.joinToString(" | ")}"
@@ -431,9 +440,48 @@ object SensoryScanner {
             isSheltered = true
         }
 
-        // 2. Lighting
+        // 2. Lighting (local + surrounding contrast)
         val skyLight = level.getBrightness(LightLayer.SKY, pos)
         val blockLight = level.getBrightness(LightLayer.BLOCK, pos)
+        val hasSkyLight = level.dimensionType().hasSkyLight()
+        val isNight = hasSkyLight && (level.dayTime % 24000) in 13000..23000
+        val effectiveSky = if (!hasSkyLight) 0 else if (isNight) minOf(skyLight, 4) else skyLight
+        val hereLight = maxOf(effectiveSky, blockLight)
+
+        var openSamples = 0
+        var darkOpenSamples = 0
+        val cardinalDirs = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)
+        for ((dx, dz) in cardinalDirs) {
+            var blocked = false
+            for (step in 1..6) {
+                if (level.getBlockState(pos.offset(dx * step, 1, dz * step)).canOcclude()) {
+                    blocked = true
+                    break
+                }
+            }
+            if (!blocked) {
+                val sp = pos.offset(dx * 6, 1, dz * 6)
+                val sSky = level.getBrightness(LightLayer.SKY, sp)
+                val sEffSky = if (!hasSkyLight) 0 else if (isNight) minOf(sSky, 4) else sSky
+                val sBlock = level.getBrightness(LightLayer.BLOCK, sp)
+                val sLight = maxOf(sEffSky, sBlock)
+                openSamples++
+                if (sLight <= 4) darkOpenSamples++
+            }
+        }
+
+        val lightingHint = when {
+            hereLight <= 3 -> "Pitch dark"
+            blockLight >= 8 && effectiveSky <= 4 && openSamples >= 2 && darkOpenSamples >= 2 ->
+                "Lit spot in dark surroundings"
+            blockLight >= 8 && effectiveSky <= 4 ->
+                "Well-lit (artificial light)"
+            isNight && skyLight >= 8 && blockLight <= 5 ->
+                "Moonlit night (dim)"
+            hereLight in 4..7 -> "Dim / shadowy"
+            effectiveSky >= 10 -> "Bright daylight"
+            else -> "Moderate light"
+        }
 
         // 3. Rain & weather exposure
         val isDimensionOverworld = level.dimension().location().path == "overworld"
@@ -464,6 +512,30 @@ object SensoryScanner {
             isUnderground -> "cave"
             isSheltered -> "house/room"
             else -> "open terrain"
+        }
+
+        // 5b. Elevation / sky platform check (only outside caves and Nether)
+        var isMidAirHigh = false
+        var isHighAboveDrop = false
+        if (!isUnderground && level.dimension().location().path != "the_nether") {
+            val minCheckY = maxOf(level.minBuildHeight, pos.y - 40)
+            var directAirCount = 0
+            var countingDirectAir = true
+            var currentAirGap = 0
+            var maxAirGap = 0
+            for (checkY in (pos.y - 1) downTo minCheckY) {
+                val belowState = level.getBlockState(BlockPos(pos.x, checkY, pos.z))
+                if (belowState.isAir) {
+                    if (countingDirectAir) directAirCount++
+                    currentAirGap++
+                    if (currentAirGap > maxAirGap) maxAirGap = currentAirGap
+                } else {
+                    countingDirectAir = false
+                    currentAirGap = 0
+                }
+            }
+            isMidAirHigh = directAirCount >= 8
+            isHighAboveDrop = !isMidAirHigh && maxAirGap >= 20
         }
 
         // 6. Block scanning with Importance x Quantity
@@ -500,12 +572,15 @@ object SensoryScanner {
             ceilingDistance = ceilingDistance,
             skyLight = skyLight,
             blockLight = blockLight,
+            lightingHint = lightingHint,
             isRainingOutside = isRainingOutside,
             isDirectlyRainingOnPlayer = isDirectlyRainingOnPlayer,
             environmentType = environmentType,
             structureName = structureName,
             notableBlocks = notableBlocks,
-            dominantBlocks = dominantBlocks
+            dominantBlocks = dominantBlocks,
+            isMidAirHigh = isMidAirHigh,
+            isHighAboveDrop = isHighAboveDrop
         )
     }
 }

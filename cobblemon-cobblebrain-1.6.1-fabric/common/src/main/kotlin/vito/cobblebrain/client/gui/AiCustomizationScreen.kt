@@ -103,6 +103,10 @@ class AiCustomizationScreen(
     private val capabilities = listOf(
         CapabilityItem("cobblebrain.cap.dialogue", "cobblebrain.cap.dialogue.desc",
             { it.outputDialogue }, { p, v -> p.outputDialogue = v }),
+        CapabilityItem("cobblebrain.cap.dialogue_on_battle", "cobblebrain.cap.dialogue_on_battle.desc",
+            { it.dialogueOnBattle }, { p, v -> p.dialogueOnBattle = v }),
+        CapabilityItem("cobblebrain.cap.dialogue_on_damage", "cobblebrain.cap.dialogue_on_damage.desc",
+            { it.dialogueOnDamage }, { p, v -> p.dialogueOnDamage = v }),
         CapabilityItem("cobblebrain.cap.actions", "cobblebrain.cap.actions.desc",
             { it.outputActions }, { p, v -> p.outputActions = v }),
         CapabilityItem("cobblebrain.cap.friendship", "cobblebrain.cap.friendship.desc",
@@ -172,7 +176,9 @@ class AiCustomizationScreen(
                 outputQuests = SyncedConfig.outputQuests,
                 enableTraits = ConfigHandler.config.enableTraits,
                 outputGuaranteedCatch = SyncedConfig.outputGuaranteedCatch,
-                outputPokemonLanguage = SyncedConfig.outputPokemonLanguage
+                outputPokemonLanguage = SyncedConfig.outputPokemonLanguage,
+                dialogueOnBattle = ClientConfigHandler.clientConfig.dialogueOnBattle,
+                dialogueOnDamage = ClientConfigHandler.clientConfig.dialogueOnDamage
             )
             workingProfiles.add(0, serverP)
             activeProfileId = "server"

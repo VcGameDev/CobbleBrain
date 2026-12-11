@@ -17,6 +17,7 @@ object CobblebrainClientCommon {
     var sendNicknameToServer: ((String) -> Unit)? = null
     var sendInteractionRadiusToServer: ((Double) -> Unit)? = null
     var sendChatListenDistanceToServer: ((Int) -> Unit)? = null
+    var sendDialogueTriggersToServer: ((Boolean, Boolean) -> Unit)? = null
     var sendOfflineSettingsToServer: ((Boolean, Boolean) -> Unit)? = null
     var requestPersonalityList: (() -> Unit)? = null
     var requestPokemonMemories: ((String) -> Unit)? = null

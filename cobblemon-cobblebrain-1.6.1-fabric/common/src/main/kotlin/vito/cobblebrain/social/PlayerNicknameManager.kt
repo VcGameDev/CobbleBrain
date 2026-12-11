@@ -7,6 +7,11 @@ object PlayerNicknameManager {
     private val nicknames = ConcurrentHashMap<UUID, String>()
     private val interactionRadii = ConcurrentHashMap<UUID, Double>()
     private val chatListenDistances = ConcurrentHashMap<UUID, Int>()
+    private val dialogueOnBattleByPlayer = ConcurrentHashMap<UUID, Boolean>()
+    private val dialogueOnDamageByPlayer = ConcurrentHashMap<UUID, Boolean>()
+
+    const val DEFAULT_DIALOGUE_ON_BATTLE = true
+    const val DEFAULT_DIALOGUE_ON_DAMAGE = false
 
     const val DEFAULT_INTERACTION_RADIUS = 10.0
     const val MIN_INTERACTION_RADIUS = 2.0
@@ -46,15 +51,32 @@ object PlayerNicknameManager {
         return chatListenDistances[uuid] ?: DEFAULT_CHAT_LISTEN_DISTANCE
     }
 
+    fun setDialogueTriggers(uuid: UUID, dialogueOnBattle: Boolean, dialogueOnDamage: Boolean) {
+        dialogueOnBattleByPlayer[uuid] = dialogueOnBattle
+        dialogueOnDamageByPlayer[uuid] = dialogueOnDamage
+    }
+
+    fun isDialogueOnBattleEnabled(uuid: UUID): Boolean {
+        return dialogueOnBattleByPlayer[uuid] ?: DEFAULT_DIALOGUE_ON_BATTLE
+    }
+
+    fun isDialogueOnDamageEnabled(uuid: UUID): Boolean {
+        return dialogueOnDamageByPlayer[uuid] ?: DEFAULT_DIALOGUE_ON_DAMAGE
+    }
+
     fun clearPlayer(uuid: UUID) {
         nicknames.remove(uuid)
         interactionRadii.remove(uuid)
         chatListenDistances.remove(uuid)
+        dialogueOnBattleByPlayer.remove(uuid)
+        dialogueOnDamageByPlayer.remove(uuid)
     }
 
     fun clearAll() {
         nicknames.clear()
         interactionRadii.clear()
         chatListenDistances.clear()
+        dialogueOnBattleByPlayer.clear()
+        dialogueOnDamageByPlayer.clear()
     }
 }

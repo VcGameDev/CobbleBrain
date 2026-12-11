@@ -36,6 +36,8 @@ data class CobblebrainClientConfig(
     var showActionHudControls: Boolean = true,
     var wildPokemonInteractionRadius: Double = 10.0,
     var playerChatListenDistance: Int = 8,
+    var dialogueOnBattle: Boolean = true,
+    var dialogueOnDamage: Boolean = false,
     var presetMode: String = "Normal",
     var isCustomizedFromPreset: Boolean = false,
     var showAdvancedAiOptions: Boolean = false,

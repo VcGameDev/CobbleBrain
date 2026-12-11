@@ -377,7 +377,7 @@ object DialogueSystem {
 
                 val now = System.currentTimeMillis()
                 val last = lastPrompt[entity.uuid] ?: 0L
-                if (now - last >= 22000 && config.dialogueOnDamage) {
+                if (now - last >= 22000 && PlayerNicknameManager.isDialogueOnDamageEnabled(entity.uuid)) {
                     // Clears only this player's queue
                     scheduledMessages[entity.uuid]?.clear()
 
@@ -413,7 +413,7 @@ object DialogueSystem {
                     CommandState.recordPhysicalAttack(entity.uuid, attacker.uuid)
                 }
 
-                if (ownerUuid != null && config.dialogueOnDamage) {
+                if (ownerUuid != null && PlayerNicknameManager.isDialogueOnDamageEnabled(ownerUuid)) {
                     if (OfflinePlayers.isOffline(ownerUuid)) return
                     val server = entity.server ?: return
                     val owner: ServerPlayer? = server.playerList.getPlayer(ownerUuid)
@@ -628,8 +628,6 @@ object DialogueSystem {
                 }
             }
 
-            if (!config.dialogueOnBattle) return@execute
-
             val ativos = battle.activePokemon.mapNotNull { it.battlePokemon }
 
             if (ativos.size < 2) {
@@ -644,6 +642,7 @@ object DialogueSystem {
                 server.playerList.getPlayer(ownerId)
             } ?: return@execute
 
+            if (!PlayerNicknameManager.isDialogueOnBattleEnabled(player.uuid)) return@execute
             if (OfflinePlayers.isOffline(player.uuid)) return@execute
 
             val now = System.currentTimeMillis()
@@ -687,7 +686,7 @@ object DialogueSystem {
         CobblebrainWorldSave.migrateWildToPermanent(pokemon)
         
         val battle = BattleRegistry.getBattleByParticipatingPlayerId(ownerId)
-        if (battle != null && config.dialogueOnBattle) {
+        if (battle != null && PlayerNicknameManager.isDialogueOnBattleEnabled(ownerId)) {
             val ownerPlayer = pokemon.getOwnerPlayer() ?: return
 
             if (OfflinePlayers.isOffline(ownerPlayer.uuid)) return
@@ -732,8 +731,6 @@ object DialogueSystem {
             server.playerList.getPlayer(uuid)?.let { resetBattleQuestStarted(it) }
         }
 
-        if (!config.dialogueOnBattle) return
-
         val battle = event.battle
         val opponents = battle.actors.filter { it != actor }
         val opponentName = opponents.joinToString(", ") { it.getName().string }
@@ -755,6 +752,7 @@ object DialogueSystem {
                 )
             }
 
+            if (!PlayerNicknameManager.isDialogueOnBattleEnabled(player.uuid)) return@forEach
             if (OfflinePlayers.isOffline(player.uuid)) return@forEach
 
             lastBattleDialogueTime[player.uuid] = System.currentTimeMillis()
@@ -817,7 +815,7 @@ object DialogueSystem {
                 )
             }
 
-            if (config.dialogueOnBattle) {
+            if (PlayerNicknameManager.isDialogueOnBattleEnabled(player.uuid)) {
                 lastBattleDialogueTime[player.uuid] = System.currentTimeMillis()
                 scheduledMessages[player.uuid]?.clear()
             }
@@ -888,7 +886,7 @@ object DialogueSystem {
                 }
 
                 // Victory without quest
-                if (!sent && config.dialogueOnBattle) {
+                if (!sent && PlayerNicknameManager.isDialogueOnBattleEnabled(player.uuid)) {
                     if (!OfflinePlayers.isOffline(player.uuid)) {
                         val ativos = PokemonQuery.findActivePokemon(player)
 
@@ -906,7 +904,7 @@ object DialogueSystem {
                 // Defeat
                 // Sync cooldowns for player
                 vito.cobblebrain.sensors.PokemonCommands.syncCooldowns(player)
-                if (config.dialogueOnBattle && !OfflinePlayers.isOffline(player.uuid)) {
+                if (PlayerNicknameManager.isDialogueOnBattleEnabled(player.uuid) && !OfflinePlayers.isOffline(player.uuid)) {
                     val ativos = PokemonQuery.findActivePokemon(player)
 
                     val prompt = buildPrompt(
@@ -3230,6 +3228,7 @@ object DialogueSystem {
                     envItems += "being inside ${sensory.structureName} and exploring the area"
                 }
                 when (context.terrainHint) {
+                    "high in the sky" -> envItems += "being high up in the sky far above the ground below"
                     "inside a house" -> envItems += "the cozy interior of the room and feeling safely indoors"
                     "inside a cave" -> envItems += "the dark cavern, damp stone echoes, and underground surroundings"
                     "on a mountain" -> envItems += "the high mountain altitude, winds, and panoramic views"
@@ -4489,9 +4488,29 @@ object DialogueSystem {
                     }
                     val friendshipPercent = ((p.friendship.toFloat() / config.maxFriendship.toFloat()) * 100).toInt()
                     parts += "Friendship: $friendshipPercent%"
-                    if (p.entity?.isPokemonFlying == true) parts += "Flying"
-                    if (p.entity?.passengers?.any { it is ServerPlayer } == true) parts += "Mounted"
-                    if (PokemonQuery.isShoulderMounted(player, p)) parts += "Riding player shoulder"
+                    val pokeEntity = p.entity
+                    val isShoulder = PokemonQuery.isShoulderMounted(player, p)
+                    if (pokeEntity?.isPokemonFlying == true) parts += "Flying"
+                    if (pokeEntity?.passengers?.any { it is ServerPlayer } == true) parts += "Mounted"
+                    if (isShoulder) parts += "Riding player shoulder"
+                    if (pokeEntity != null && !isShoulder && pokeEntity.level() == player.level()) {
+                        if (pokeEntity.isInWater) parts += "In water"
+                        if (pokeEntity.isInLava) parts += "In lava"
+                        if (pokeEntity.isOnFire) parts += "On fire"
+                        if (context.sensoryData.isRainingOutside &&
+                            context.sensoryData.isSheltered &&
+                            !context.sensoryData.isDirectlyRainingOnPlayer &&
+                            pokeEntity.level().isRainingAt(pokeEntity.blockPosition())
+                        ) {
+                            parts += "Out in the rain"
+                        }
+                        val dy = pokeEntity.blockY - player.blockY
+                        when {
+                            dy <= -10 -> parts += "Far below player"
+                            dy >= 10 -> parts += "Far above player"
+                            pokeEntity.distanceToSqr(player) >= 400.0 -> parts += "Far from player"
+                        }
+                    }
 
                     appendLine(parts.joinToString(" | "))
 
@@ -4652,6 +4671,23 @@ object DialogueSystem {
                         reversePokemonAliasMap[player.uuid] ?: emptyMap()
                     )?.let {
                         playerParts += "Looking at: $it"
+                    }
+                    val playerStates = mutableListOf<String>()
+                    when {
+                        player.isUnderWater -> playerStates += "underwater"
+                        player.isInWater -> playerStates += "in water"
+                    }
+                    if (player.isInLava) playerStates += "in lava"
+                    if (player.isOnFire) playerStates += "on fire"
+                    if (playerStates.isNotEmpty()) {
+                        playerParts += "State: ${playerStates.joinToString(", ")}"
+                    }
+                    val playerEffects = player.activeEffects
+                        .mapNotNull { it.effect.unwrapKey().map { key -> key.location().path }.orElse(null) }
+                        .distinct()
+                        .take(4)
+                    if (playerEffects.isNotEmpty()) {
+                        playerParts += "Effects: ${playerEffects.joinToString(", ")}"
                     }
                     appendLine("Player: ${playerParts.joinToString(" | ")}")
                 }
@@ -5492,14 +5528,34 @@ object DialogueSystem {
                     }
                     val friendshipPercent = ((p.friendship.toFloat() / config.maxFriendship.toFloat()) * 100).toInt()
                     parts += "Friendship: $friendshipPercent%"
-                    if (p.entity?.isPokemonFlying == true) {
+                    val pokeEntity = p.entity
+                    val isShoulder = PokemonQuery.isShoulderMounted(player, p)
+                    if (pokeEntity?.isPokemonFlying == true) {
                         parts += "Flying"
                     }
-                    if (p.entity?.passengers?.any { it is ServerPlayer } == true) {
+                    if (pokeEntity?.passengers?.any { it is ServerPlayer } == true) {
                         parts += "Mounted"
                     }
-                    if (PokemonQuery.isShoulderMounted(player, p)) {
+                    if (isShoulder) {
                         parts += "Riding player shoulder"
+                    }
+                    if (pokeEntity != null && !isShoulder && pokeEntity.level() == player.level()) {
+                        if (pokeEntity.isInWater) parts += "In water"
+                        if (pokeEntity.isInLava) parts += "In lava"
+                        if (pokeEntity.isOnFire) parts += "On fire"
+                        if (context.sensoryData.isRainingOutside &&
+                            context.sensoryData.isSheltered &&
+                            !context.sensoryData.isDirectlyRainingOnPlayer &&
+                            pokeEntity.level().isRainingAt(pokeEntity.blockPosition())
+                        ) {
+                            parts += "Out in the rain"
+                        }
+                        val dy = pokeEntity.blockY - player.blockY
+                        when {
+                            dy <= -10 -> parts += "Far below player"
+                            dy >= 10 -> parts += "Far above player"
+                            pokeEntity.distanceToSqr(player) >= 400.0 -> parts += "Far from player"
+                        }
                     }
 
                     appendLine(parts.joinToString(" | "))
@@ -5739,6 +5795,23 @@ object DialogueSystem {
                         reversePokemonAliasMap[player.uuid] ?: emptyMap()
                     )?.let {
                         playerParts += "Looking at: $it"
+                    }
+                    val playerStates = mutableListOf<String>()
+                    when {
+                        player.isUnderWater -> playerStates += "underwater"
+                        player.isInWater -> playerStates += "in water"
+                    }
+                    if (player.isInLava) playerStates += "in lava"
+                    if (player.isOnFire) playerStates += "on fire"
+                    if (playerStates.isNotEmpty()) {
+                        playerParts += "State: ${playerStates.joinToString(", ")}"
+                    }
+                    val playerEffects = player.activeEffects
+                        .mapNotNull { it.effect.unwrapKey().map { key -> key.location().path }.orElse(null) }
+                        .distinct()
+                        .take(4)
+                    if (playerEffects.isNotEmpty()) {
+                        playerParts += "Effects: ${playerEffects.joinToString(", ")}"
                     }
                     appendLine("Player: ${playerParts.joinToString(" | ")}")
                 }

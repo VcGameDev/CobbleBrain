@@ -1056,14 +1056,34 @@ object CommandTickHandler {
                                 pokemon.blockX + range, pokemon.blockY + 1, pokemon.blockZ + range
                             )
 
+                            val growCfg = config.actionSettings.grow
+
                             // Find closest target that can still grow
                             val targetPos = blocksAround
                                 .map { it.immutable() }
                                 .filter { pos ->
                                     val state = level.getBlockState(pos)
-                                    when (val block = state.block) {
-                                        is CropBlock -> !block.isMaxAge(state) // only unripe crops
-                                        is SaplingBlock -> true                // all saplings are valid
+                                    val block = state.block
+                                    val blockId = BuiltInRegistries.BLOCK.getKey(block)
+                                    val isApricorn = blockId.namespace == "cobblemon" && blockId.path.contains("apricorn")
+                                    when {
+                                        isApricorn -> {
+                                            if (!growCfg.allowApricorns) false
+                                            else if (block is SaplingBlock) true
+                                            else if (block is net.minecraft.world.level.block.BonemealableBlock) block.isValidBonemealTarget(level, pos, state)
+                                            else false
+                                        }
+                                        block is net.minecraft.world.level.block.NetherWartBlock -> {
+                                            growCfg.allowNetherWart &&
+                                                state.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE) <
+                                                net.minecraft.world.level.block.NetherWartBlock.MAX_AGE
+                                        }
+                                        block is com.cobblemon.mod.common.block.BerryBlock -> {
+                                            growCfg.allowCobblemonBerries &&
+                                                block.isValidBonemealTarget(level, pos, state)
+                                        }
+                                        block is CropBlock -> !block.isMaxAge(state)
+                                        block is SaplingBlock -> true
                                         else -> false
                                     }
                                 }
@@ -1073,12 +1093,22 @@ object CommandTickHandler {
 
                             if (targetPos != null && cooldown <= 0) {
                                 val state = level.getBlockState(targetPos)
-                                when (val block = state.block) {
-                                    is SaplingBlock -> {
+                                val block = state.block
+                                when {
+                                    block is net.minecraft.world.level.block.NetherWartBlock -> {
+                                        val age = state.getValue(net.minecraft.world.level.block.NetherWartBlock.AGE)
+                                        if (age < net.minecraft.world.level.block.NetherWartBlock.MAX_AGE) {
+                                            level.setBlock(
+                                                targetPos,
+                                                state.setValue(net.minecraft.world.level.block.NetherWartBlock.AGE, age + 1),
+                                                2
+                                            )
+                                        }
+                                    }
+                                    block is SaplingBlock -> {
                                         block.advanceTree(level, targetPos, state, level.random)
                                     }
-
-                                    is CropBlock -> {
+                                    block is net.minecraft.world.level.block.BonemealableBlock -> {
                                         block.performBonemeal(level, level.random, targetPos, state)
                                     }
                                 }
@@ -1387,8 +1417,10 @@ object CommandTickHandler {
                 "eat" -> {
                     val box = pokemon.boundingBox.inflate(8.0)
                     val items = level.getEntitiesOfClass(ItemEntity::class.java, box)
+                    val onlyPlayerDropped = config.actionSettings.eat.onlyPlayerDropped
                     val foodItem = items
                         .filter { entity ->
+                            if (onlyPlayerDropped && entity.owner !is ServerPlayer) return@filter false
                             val stack = entity.item
                             val id = BuiltInRegistries.ITEM.getKey(stack.item)
 
@@ -1729,6 +1761,7 @@ object CommandTickHandler {
                     announcedStates.remove(pokemonId)
                     chaseCooldown[pokemonId] = 0
                     pokemon.isInvulnerable = false
+                    CommandState.activeCommands.remove(pokemonId)
                 }
 
                 "repair" -> {

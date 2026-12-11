@@ -409,6 +409,10 @@ object CobblebrainConfigScreen {
         var shiftCooldownVal = actionSettings.shift.cooldownSeconds
 
         var growIntervalTicksVal = actionSettings.grow.growIntervalTicks
+        var growAllowCobblemonBerriesVal = actionSettings.grow.allowCobblemonBerries
+        var growAllowApricornsVal = actionSettings.grow.allowApricorns
+        var growAllowNetherWartVal = actionSettings.grow.allowNetherWart
+        var eatOnlyPlayerDroppedVal = actionSettings.eat.onlyPlayerDropped
 
         var attackDamageMultVal = actionSettings.attack.damageMultiplier
         var protectDamageMultVal = actionSettings.protect.damageMultiplier
@@ -602,6 +606,35 @@ object CobblebrainConfigScreen {
                 ).setDefaultValue(20).setMin(1).setMax(200)
                     .setSaveConsumer { value -> growIntervalTicksVal = value }
                     .setTooltip(Component.translatable("cobblebrain.config.action.grow.interval_ticks.tooltip")).build())
+
+                category.entries.add(entryBuilder.startBooleanToggle(
+                    Component.translatable("cobblebrain.config.action.grow.allow_cobblemon_berries"),
+                    growAllowCobblemonBerriesVal
+                ).setDefaultValue(true)
+                    .setSaveConsumer { value -> growAllowCobblemonBerriesVal = value }
+                    .setTooltip(Component.translatable("cobblebrain.config.action.grow.allow_cobblemon_berries.tooltip")).build())
+
+                category.entries.add(entryBuilder.startBooleanToggle(
+                    Component.translatable("cobblebrain.config.action.grow.allow_apricorns"),
+                    growAllowApricornsVal
+                ).setDefaultValue(false)
+                    .setSaveConsumer { value -> growAllowApricornsVal = value }
+                    .setTooltip(Component.translatable("cobblebrain.config.action.grow.allow_apricorns.tooltip")).build())
+
+                category.entries.add(entryBuilder.startBooleanToggle(
+                    Component.translatable("cobblebrain.config.action.grow.allow_nether_wart"),
+                    growAllowNetherWartVal
+                ).setDefaultValue(false)
+                    .setSaveConsumer { value -> growAllowNetherWartVal = value }
+                    .setTooltip(Component.translatable("cobblebrain.config.action.grow.allow_nether_wart.tooltip")).build())
+            }
+            "eat" -> {
+                category.entries.add(entryBuilder.startBooleanToggle(
+                    Component.translatable("cobblebrain.config.action.eat.only_player_dropped"),
+                    eatOnlyPlayerDroppedVal
+                ).setDefaultValue(false)
+                    .setSaveConsumer { value -> eatOnlyPlayerDroppedVal = value }
+                    .setTooltip(Component.translatable("cobblebrain.config.action.eat.only_player_dropped.tooltip")).build())
             }
             "attack" -> {
                 category.entries.add(entryBuilder.startDoubleField(
@@ -702,6 +735,9 @@ object CobblebrainConfigScreen {
                     cfg.actionSettings.grow.enabledForPlayer = enabledForPlayerVal
                     cfg.actionSettings.grow.enabledForAI = enabledForAiVal
                     cfg.actionSettings.grow.growIntervalTicks = growIntervalTicksVal
+                    cfg.actionSettings.grow.allowCobblemonBerries = growAllowCobblemonBerriesVal
+                    cfg.actionSettings.grow.allowApricorns = growAllowApricornsVal
+                    cfg.actionSettings.grow.allowNetherWart = growAllowNetherWartVal
                 }
                 "repair" -> {
                     cfg.actionSettings.repair.enabledForPlayer = enabledForPlayerVal
@@ -761,6 +797,7 @@ object CobblebrainConfigScreen {
                 "eat" -> {
                     cfg.actionSettings.eat.enabledForPlayer = enabledForPlayerVal
                     cfg.actionSettings.eat.enabledForAI = enabledForAiVal
+                    cfg.actionSettings.eat.onlyPlayerDropped = eatOnlyPlayerDroppedVal
                 }
                 "buff" -> {
                     cfg.actionSettings.buff.enabledForPlayer = enabledForPlayerVal
@@ -1813,17 +1850,17 @@ object CobblebrainConfigScreen {
 
         val dialogueOnDamageEntry = entryBuilder.startBooleanToggle(
             Component.literal("Dialogue On Damage").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
-            config.dialogueOnDamage
+            clientConfig.dialogueOnDamage
         ).setDefaultValue(false)
-            .setSaveConsumer { value -> config.dialogueOnDamage = value }
+            .setSaveConsumer { value -> clientConfig.dialogueOnDamage = value }
             .setTooltip(Component.translatable("cobblebrain.config.dialogue_on_damage.tooltip"))
             .build()
 
         val dialogueOnBattleEntry = entryBuilder.startBooleanToggle(
             Component.literal("Dialogue On Battle").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))),
-            config.dialogueOnBattle
+            clientConfig.dialogueOnBattle
         ).setDefaultValue(true)
-            .setSaveConsumer { value -> config.dialogueOnBattle = value }
+            .setSaveConsumer { value -> clientConfig.dialogueOnBattle = value }
             .setTooltip(Component.translatable("cobblebrain.config.dialogue_on_battle.tooltip"))
             .build()
 
@@ -2679,6 +2716,8 @@ object CobblebrainConfigScreen {
             category.entries.add(hidePersonalityCreationEntry)
             category.entries.add(wildPokemonInteractionRadiusEntry)
             category.entries.add(playerChatListenDistanceEntry)
+            category.entries.add(dialogueOnBattleEntry)
+            category.entries.add(dialogueOnDamageEntry)
             category.entries.add(offlineModeEntry)
             category.entries.add(offlineTalkModeEntry)
             /*
@@ -2710,8 +2749,6 @@ object CobblebrainConfigScreen {
             category.entries.add(allowPokemonPVPEntry)
             category.entries.add(allowPokemonPVEEntry)
             category.entries.add(enableKarmaEntry)
-            category.entries.add(dialogueOnDamageEntry)
-            category.entries.add(dialogueOnBattleEntry)
             category.entries.add(decreaseFriendshipEntry)
             category.entries.add(increaseFriendshipEntry)
             category.entries.add(showFriendshipEntry)
@@ -2759,6 +2796,8 @@ object CobblebrainConfigScreen {
             category.entries.add(psychicTranslationEntry)
             category.entries.add(wildPokemonInteractionRadiusEntry)
             category.entries.add(playerChatListenDistanceEntry)
+            category.entries.add(dialogueOnBattleEntry)
+            category.entries.add(dialogueOnDamageEntry)
             category.entries.add(sttEntry)
             category.entries.add(hidePersonalityCreationEntry)
 
@@ -2798,8 +2837,6 @@ object CobblebrainConfigScreen {
             category.entries.add(allowPokemonPVPEntry)
             category.entries.add(allowPokemonPVEEntry)
             category.entries.add(enableKarmaEntry)
-            category.entries.add(dialogueOnDamageEntry)
-            category.entries.add(dialogueOnBattleEntry)
             category.entries.add(decreaseFriendshipEntry)
             category.entries.add(increaseFriendshipEntry)
             category.entries.add(showFriendshipEntry)
@@ -2848,6 +2885,8 @@ object CobblebrainConfigScreen {
             category.entries.add(psychicTranslationEntry)
             category.entries.add(wildPokemonInteractionRadiusEntry)
             category.entries.add(playerChatListenDistanceEntry)
+            category.entries.add(dialogueOnBattleEntry)
+            category.entries.add(dialogueOnDamageEntry)
             category.entries.add(sttEntry)
             category.entries.add(hidePersonalityCreationEntry)
             category.entries.add(manualActionNavEntry)
@@ -2895,8 +2934,6 @@ object CobblebrainConfigScreen {
             category.entries.add(allowPokemonPVPEntry)
             category.entries.add(allowPokemonPVEEntry)
             category.entries.add(enableKarmaEntry)
-            category.entries.add(dialogueOnDamageEntry)
-            category.entries.add(dialogueOnBattleEntry)
             category.entries.add(decreaseFriendshipEntry)
             category.entries.add(increaseFriendshipEntry)
             category.entries.add(showFriendshipEntry)
@@ -2991,6 +3028,8 @@ object CobblebrainConfigScreen {
                 activeP.preferredName = clientConfig.preferredName
                 activeP.psychicTranslation = clientConfig.psychicTranslation
                 activeP.showHunger = clientConfig.showHunger
+                activeP.dialogueOnBattle = clientConfig.dialogueOnBattle
+                activeP.dialogueOnDamage = clientConfig.dialogueOnDamage
                 AiProfileManager.save()
             } catch (_: Throwable) {}
             if (!isRemoteServer) {
@@ -3021,6 +3060,10 @@ object CobblebrainConfigScreen {
             CobblebrainClientCommon.sendNicknameToServer?.invoke(syncName)
             CobblebrainClientCommon.sendInteractionRadiusToServer?.invoke(clientConfig.wildPokemonInteractionRadius)
             CobblebrainClientCommon.sendChatListenDistanceToServer?.invoke(clientConfig.playerChatListenDistance)
+            CobblebrainClientCommon.sendDialogueTriggersToServer?.invoke(
+                clientConfig.dialogueOnBattle,
+                clientConfig.dialogueOnDamage
+            )
             CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
                 clientConfig.offlineMode || effectiveForceOfflineMode(),
                 clientConfig.offlineTalkMode

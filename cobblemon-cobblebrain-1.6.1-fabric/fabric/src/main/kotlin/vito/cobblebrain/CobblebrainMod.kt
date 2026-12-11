@@ -132,6 +132,11 @@ object CobblebrainMod : ModInitializer {
         )
 
         PayloadTypeRegistry.playC2S().register(
+            CobblebrainPayloads.PlayerDialogueTriggersPayload.TYPE,
+            CobblebrainPayloads.PlayerDialogueTriggersPayload.CODEC
+        )
+
+        PayloadTypeRegistry.playC2S().register(
             CobblebrainPayloads.VoiceInputPayload.TYPE,
             CobblebrainPayloads.VoiceInputPayload.CODEC
         )

@@ -1,6 +1,6 @@
 # Project CobbleBrain
 
-![Version](https://img.shields.io/badge/version-1.6.1-blue.svg)
+![Version](https://img.shields.io/badge/version-1.7.3-blue.svg)
 ![License](https://img.shields.io/badge/license-MPL_2.0-green.svg)
 ![Status](https://img.shields.io/badge/status-active-success.svg)
 
@@ -313,8 +313,8 @@ Example: *Squirtle, defend me!* / *Bulbasaur, want to eat some berries I dropped
   </details>
 
   <details>
-    <summary>Music (Sing)</summary>
-    Pokémon plays and sings a multi-instrument melody using pitch-adjusted cries and Note Block sounds with synchronized lyrics.
+    <summary>Song (Music)</summary>
+    Perform an extended multi-track song with instruments and vocal singing, using pitch-adjusted Pokémon cries, Note Block sounds, and synchronized lyrics.
   </details>
 
 </details>
@@ -355,109 +355,124 @@ The options below are grouped according to their category in the in-game Configu
 | Variable | Type | Description |
 |--------------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
 | `Preset Mode (presetMode)` | String | Selects a predefined configuration profile (Smart, Normal, Light, Offline, or Custom) to easily balance quality, token usage, and performance. |
-| `apiBaseUrl` | String | The base URL of the API endpoint. Examples include OpenRouter, Google AI Studio, or a local LM Studio server. |
+| `apiKey` | List of Strings | The API key used for authentication with the AI system. It can be a Bearer token or a Google API key depending on the provider. |
+| `aiModel` | List of Strings | The names of the AI models to use. Examples are gemini-2.5-flash, gemma-3-12b-it. |
+| `apiBaseUrl` | String | The base URL of the API endpoint. Examples include OpenRouter (`https://openrouter.ai/api`), Google AI Studio (`https://generativelanguage.googleapis.com`), or a local LM Studio server. |
 | `useChatEndpoint` | Boolean | Automatically includes '/v1/chat/completions' in the ApiBaseUrl address. Disable it if you are having trouble accessing your AI API. |
-| `Custom API Provider (customApiProvider)` | String | If apiBaseUrl is a local address (127.0.0.1), the system uses the provider name to adapt messages. Officially supported: player2, lmstudio |
+| `Custom API Provider (customApiProvider)` | String | The system uses the provider name to adapt messages for the correct provider. Officially supported providers: player2, lmstudio. |
 | `temperature` | Double | Controls response randomness. |
-| `OpenRouter Hint (aiProvider)` | String | A provider hint used for routing in OpenRouter. This is ignored when using other providers. |
+| `OpenRouter Hint (aiProvider)` | String | A provider hint used for routing in OpenRouter. This is ignored when using other provider. |
 | `reasoningEffort` | String | Defines the reasoning effort level for supported models. Options include high, medium, low, auto, or none. |
 | `requestTimeoutSeconds` | Long | Defines the request timeout in seconds. Local models may require longer values. |
-| `debugLogging` | Boolean | Enables debug logging for troubleshooting. Logs are stored in the cobblebrain-ai/logs directory. |
-| `apiKey` | List of Strings | The API key used for authentication with the AI system. It can be a Bearer token or a Google API key depending on the provider. |
-| `keyRotationTrigger` | List[Int] | List of HTTP status codes that trigger key rotation. Defines error conditions for switching keys. |
-| `aiModel` | List of Strings | The names of the AI models to use. Examples are gemini-2.5-flash, gemma-3-12b-it. |
-| `modelRotationTrigger` | List[Int] | List of HTTP status codes that trigger model rotation. Defines error conditions for switching models. |
+| `debugLogging` | Boolean | Enables debug logging for troubleshooting. Logs are stored in the cobblebrain/logs directory. |
 | `keyRotation` | Boolean | Enables API key rotation when errors occur. Useful for handling invalid or expired keys. |
+| `keyRotationTrigger` | List[Int] | List of HTTP status codes that trigger key rotation. Defines error conditions for switching keys. |
 | `modelRotation` | Boolean | Enables model rotation when errors occur. Useful for fallback to alternative models. |
+| `modelRotationTrigger` | List[Int] | List of HTTP status codes that trigger model rotation. Defines error conditions for switching models. |
+| `Recent Memories Limit (maxInteractionSaves)` | Integer | The maximum number of recent conversation messages kept as short-term context, it helps the AI maintain conversation continuity. Higher values use more tokens and may increase response time. |
+| `offlineMode` | Boolean | Enables Offline Mode. Disables AI requests and prompt building. |
+| `offlineTalkMode` | Boolean | Enables generating responses locally via the offline dialogue system when sending messages. |
+
+### Client Gameplay (Client)
+
+| Variable | Type | Description |
+|--------------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
 | `selectedLanguage` | String | The language the AI uses for responses. Determines dialogue output language. |
-| `Recent Memories Limit (maxInteractionSaves)` | Integer | The max number of recent memories the AI/Pokémon can create. Higher values improve conversation flow but use more tokens. |
-| `preferredName` | String | The preferred name the AI uses when referring to the player. |
-| `offlineMode` | Boolean | Disables AI requests while keeping supported gameplay systems active. |
-| `offlineTalkMode` | Boolean | Enables built-in Pokémon dialogue and reactions when Offline Mode is active. |
-| `optimizedMode` | Boolean | Optimized two-step pipeline mode: evaluates interaction importance before updating memories or friendship, saving tokens and speeding up responses. |
-| `psychicTranslation` | Boolean | Allows Psychic-type Pokémon to translate other Pokémon without requiring an Exp Share. |
-| `enableStt` | Boolean | Enables Speech-to-Text / Voice Input via microphone with the MCMti mod. |
-| `Manual Action Navigation (manualActionNav)` | Boolean | When enabled, uses B/V keys to navigate actions and Z to execute. When disabled, hold X to scroll actions with the mouse wheel and release to execute. |
-| `Hide Personality Notifications (hidePersonalityCreation)` | Boolean | Hides chat notifications when a Pokémon's personality traits or quirks are discovered or evolve. |
+| `psychicTranslation` | Boolean | When enabled, Psychic-type Pokémon may occasionally interpret another Pokémon's emotions or intentions during conversation, instead of translating them literally. |
+| `Pokémon Conversation Radius (wildPokemonInteractionRadius)` | Double | Radius (2.0–30.0 blocks) in which nearby Pokémon can hear and join conversations. Higher values allow more Pokémon to hear you and be included in the conversation. |
+| `Other Players Chat Distance (playerChatListenDistance)` | Integer | Distance in blocks (0–80) within which your Pokémon hear other players' chat messages (requires Listen To Chat on the world). Set to 0 (OFF) to ignore other players' chat. |
+| `enableStt` | Boolean | Enables Speech-to-Text (STT) integration using Microphone Text Input (MCMti). Requires the MCMti mod to be installed. |
+| `Hide Personality Notifications (hidePersonalityCreation)` | Boolean | Hides chat notifications when a Pokémon's personality or traits are discovered or evolve. |
+| `Manual Action Navigation (manualActionNav)` | Boolean | When enabled, use B/V to navigate actions and Z to execute. When disabled (default), hold Z to scroll actions with the mouse wheel and release to execute. |
+| `Action HUD Position (actionHudAnchor)` | String | Selects the screen anchor position for the Pokémon Action HUD. |
+| `Action HUD X Offset (actionHudOffsetX)` | Integer | Fine-tunes the horizontal pixel position of the Action HUD. |
+| `Action HUD Y Offset (actionHudOffsetY)` | Integer | Fine-tunes the vertical pixel position of the Action HUD. |
+| `Show Controls (showActionHudControls)` | Boolean | Shows or hides the keybind control hints below the Action HUD. |
 
 ### Game and Interactions (Server)
 
 | Variable | Type | Description |
 |--------------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
-| `Needs Pokémon Translator (needsPokemonTranslator)` | Boolean | When active, Pokémon speak normally if the player has the Exp Share equipped. Otherwise, Pokémon speak like animals. |
+| `Needs Pokémon Translator (needsPokemonTranslator)` | Boolean | When active, Pokémon speak normally if the player has the Exp Share equipped on themselves. If not equipped, the Pokémon speak like animals. This setting takes priority over 'outputDialogue' and 'outputCanonLanguage'. |
+| `allowClientPersonalityEditing` | Boolean | If enabled, players can use the Personality Editor to manually edit their Pokémon's personality. When disabled, the editor becomes read-only. |
+| `Allow Client Prompt Customization (allowCustomClientPrompt)` | Boolean | Allows clients on the server to use their own custom instruct and player description. If disabled, the server enforces default instructions and ignores custom player descriptions. |
 | `listenToChat` | Boolean | Enables listening to regular player chat. If disabled, the AI ignores non-command messages. |
-| `dialogueInChat` | Boolean | Shows generated dialogue directly in the chat. |
+| `dialogueInChat` | Boolean | Shows generated dialogue directly in the chat. This makes Pokémon conversations visible to players. |
 | `chatbubbles` | Boolean | Enables chat bubbles above characters. Dialogue will appear visually instead of only in text chat. |
-| `spontaneousDialogueChance` | Double | Sets the chance of spontaneous dialogue during idle moments. |
-| `wildPokemonTalkChance` | Double | Sets the chance of wild Pokémon to participate in ongoing dialogues. |
-| `wildQuestChance` | Double | Sets the chance for a Pokémon to offer a quest during a dialogue with wild Pokémon. |
+| `Show Hunger (showHunger)` | Boolean | When enabled, Pokémon hunger/fullness information is shown to the AI. When disabled, hunger info is hidden and a rule is added so Pokémon only discuss hunger if the player explicitly asks. |
+| `spontaneousDialogueChance` | Double | Sets the chance of spontaneous dialogue. Pokémon may speak randomly during idle moments. |
+| `wildPokemonTalkChance` | Double | Sets the chance of wild pokemon to participate in dialogue, not generate new ones. Wild Pokémon may speak randomly during ongoing dialogues. |
+| `wildQuestChance` | Double | Set the chance for a Pokémon to start a quest when you have a dialogue with wild Pokémon. The quests can be of the type BATTLE, ITEM, or ADVICE. |
+| `Pasture Pokémon Dialogue (enablePasturePokemonDialogue)` | Boolean | Allows up to 7 nearby Pokémon from your Pasture Blocks to join conversations (dialogue, friendship, memories, and personality; actions remain disabled so they stay in the pasture). |
 | `lowTokenMode` | Boolean | Reduces world information sent to the AI. This helps conserve tokens and lower usage costs. |
-| `scheduleRaids` | Boolean | Determines if raids can be scheduled. Raids happen when karma with a species falls below -8. |
-| `forceOfflineMode` | Boolean | Forces all players to use CobbleBrain without AI, disabling AI-dependent features and adapting gameplay for offline use. |
-| `disableWelcomeMessage` | Boolean | Disables the welcome message displayed when joining a world. |
-| `allowClientPersonalityEditing` | Boolean | Allows servers to decide whether players can edit their Pokémon's personalities. |
-| `Allow Custom Client Prompt (allowCustomClientPrompt)` | Boolean | Allows servers to decide whether players can use their own custom instruct and player description. When disabled, server defaults are enforced. |
+| `scheduleRaids` | Boolean | Determines if raids can be created in the world. Raids can happen when your karma with a species falls below -11. |
+| `forceOfflineMode` | Boolean | Forces Offline Mode for all players connected to this world. |
+| `disableWelcomeMessage` | Boolean | Disables the CobbleBrain welcome message shown when players join. |
 | `allowPokemonPVP` | Boolean | Allows Pokémon to attack other players’ Pokémon. Disabling prevents player-versus-player battles. |
 | `allowPokemonPVE` | Boolean | Allows Pokémon to attack mobs in the world. Exceptions include tamed mobs and non-aggressive tagged mobs. |
-| `enableKarma` | Boolean | Enables or disables the species karma tracking system. |
+| `enableKarma` | Boolean | Enables karma gain/loss and karma-based mechanics. If disabled, stored karma values stay unchanged and karma-based rewards/raids are turned off. |
 | `dialogueOnDamage` | Boolean | Makes Pokémon speak when someone is hurt. Dialogue is triggered by damage events. |
 | `dialogueOnBattle` | Boolean | Makes Pokémon speak during battle events. Dialogue reflects combat situations. |
-| `decreaseFriendship` | Boolean | Dialogue can decrease friendship with players during negative interactions. |
-| `increaseFriendship` | Boolean | Dialogue can increase friendship with players during positive interactions. |
-| `showFriendship` | Boolean | Displays friendship values in chat. |
+| `decreaseFriendship` | Boolean | Dialogue can decrease friendship with players. Used for negative interactions. |
+| `increaseFriendship` | Boolean | Dialogue can increase friendship with players. Used for positive interactions. |
+| `showFriendship` | Boolean | Displays friendship values in chat. Players can see relationship changes. |
 
-### Prompt and Output (Client)
+### Customize AI & Profiles (Client)
+*Manage AI instructions, trainer personas, capabilities, and custom output formats across multiple saved profiles.*
 
 | Variable | Type | Description |
 |--------------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
-| `Show Hunger (showHunger)` | Boolean | Shows or hides Pokémon hunger information from the AI. |
-| `instruct` | List of Strings | Global AI instructions/prompts shaping how Pokémon behave, think, and respond. Always prefixed with `[CREATIVEPROMPT]`. |
-| `Player Description (playerAbout)` | List of Strings | Dedicated description of the player/trainer character (appearance, habits, personality, backstory) that shapes how the AI and Pokémon perceive you. Prefixed with `[ABOUT THE PLAYER]`. |
-| `Custom Output (outputFormat)` | String | Only editable via config/cobblebrain.json5 |
+| `Player Name (preferredName)` | String | How Pokémon should call you in dialogue. |
+| `Trainer Lore & History (playerAbout)` | List of Strings | A dedicated description of the player/trainer. Shapes how the AI and Pokémon perceive your character, appearance, habits, or backstory. |
+| `AI Prompt & Guidelines (instruct)` | List of Strings | The Instructs as a whole works as a global prompt. Defines how the AI or Pokemon behave, think and responds. Each instruct (item on the list) shapes how the response is sent. |
+| `Recommended Output Format (useDefaultOutput)` | Boolean | ON: Uses the Recommended dynamic output format configured by the capabilities below. OFF: Switches to Custom raw output format (for advanced users). |
+| `Custom Output (outputFormat)` | String | Editable inside Customize AI & Profiles when Recommended Output Format is OFF (for advanced users). |
+| `Enable Dialogue (outputDialogue)` | Boolean | Enables the Pokémon to generate natural language dialogue, allowing them to dialogue with the player. |
+| `Enable Actions (outputActions)` | Boolean | Enables Pokémon to perform specialized actions based on the situation or player command. |
+| `Enable Friendship (outputFriendship)` | Boolean | Enables the AI to manage and update friendship levels based on your interactions. |
+| `Enable Memories (outputMemories)` | String | Controls memory creation: OFF, AVERAGE (records significant moments), or HIGH (always records a memory every conversation with Pokémon, consumes more tokens/processing). |
+| `Enable Recap (enableRecap)` | Boolean | Enables the automatic Recap System to continuously track story events and companion observations. |
+| `Enable World Context (outputWorldContext)` | Boolean | Provides the AI with information about the current environment (time of day, biome, etc.). |
+| `Max Notable Blocks (maxNotableBlocks)` | Integer | Limits the number of highest-scoring notable blocks sent in the world context prompt (0 = disabled, max 20). |
+| `Max Dropped Items (maxNearbyItems)` | Integer | Limits the number of dropped ground item types sent in the world context prompt (0 = disabled, max 20). |
+| `Enable Mobs Context (outputMobsContext)` | Boolean | Gives the AI awareness of nearby non-Pokémon entities. |
+| `Enable Quests (outputQuests)` | Boolean | Enables the automated quest system, allowing Pokémon to offer tasks and rewards. |
+| `Enable Trait Creation (enableTraits)` | Boolean | If enabled, the AI will automatically generate and evolve Traits and Quirks for your Pokémon. |
+| `Max Pokémon Likes (maxPokemonLikes)` | Integer | Maximum number of likes the Pokémon can discover and develop (0-30). |
+| `Max Pokémon Dislikes (maxPokemonDislikes)` | Integer | Maximum number of dislikes the Pokémon can discover and develop (0-30). |
+| `Enable Guaranteed Catch (outputGuaranteedCatch)` | Boolean | Enables wild Pokémon to be convinced via dialogue to join you with a 100% capture rate. |
+| `Show Hunger (showHunger)` | Boolean | When enabled, Pokémon hunger/fullness information is shown to the AI. |
+| `Psychic Pokémon Translation (psychicTranslation)` | Boolean | When enabled, Psychic-type Pokémon interpret emotions or intentions during conversation. |
+| `Pokémon Language (outputPokemonLanguage)` | Boolean | When enabled, Pokémon speak in their own species language (saying their names) instead of human speech. |
 
 ### Actions Manager (Server)
 
 | Variable | Type | Description |
 |--------------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
-| `actionSettings` | Object | Per-action settings allowing individual enabling/disabling for players and AI, and custom cooldowns/parameters (cook, grow, repair, shift, fish, nightmare, light, scout, teleport, attack, protect, eat, buff, debuffEnemy, excavate, build, rest/sit, idle). |
-
-### AI Capabilities (Server)
-*Controls if the AI is allowed to trigger/use these systems. Some of them can be active without AI.*
-
-| Variable | Type | Description |
-|--------------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
-| `useDefaultOutput` | Boolean | Uses the recommended and updated OUTPUT FORMAT of the mod version. Only disable it if you want to apply your own custom output. |
-| `Enable Dialogue (outputDialogue)` | Boolean | Enables Pokémon natural language dialogue with the player. |
-| `Enable Actions (outputActions)` | Boolean | Enables Pokémon to perform actions based on situation or command. |
-| `Enable Friendship (outputFriendship)` | Boolean | Enables the AI to manage and update friendship levels based on interactions. |
-| `Enable World Context (outputWorldContext)` | Boolean | Provides the AI with environment information (time of day, biome, weather, player status). |
-| `Enable Guaranteed Catch (outputGuaranteedCatch)` | Boolean | Enables wild Pokémon to be convinced via dialogue to join you, guaranteeing the next catch. |
-| `Enable Mobs Context (outputMobsContext)` | Boolean | Gives the AI awareness of nearby non-Pokémon entities. |
-| `Enable Quests (outputQuests)` | Boolean | Enables the automated quest system, allowing Pokémon to offer tasks and rewards. |
-| `Enable Trait Creation (enableTraits)` | Boolean | Automatically generates one Trait and one Quirk the first time a Pokémon is interacted with. |
+| `actionSettings` | Object | Per-action settings allowing individual enabling/disabling for players and AI, and custom cooldowns/parameters (cook, grow, repair, shift, fish, nightmare, light, scout, teleport, attack, protect, eat, buff, debuffEnemy, excavate, build, rest/sit, idle, song). |
 
 ### Pokémon Memories (Server)
 
 | Variable | Type | Description |
 |--------------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
-| `Enable Memories (outputMemories)` | Boolean | Enables storing and retrieving relevant memories during conversations. |
-| `maxStoredMemories` | Integer | Maximum number of memories permanently stored for each Pokémon. |
-| `maxRelevantMemories` | Integer | Maximum number of relevant memories retrieved and sent to the AI during a conversation (Local Retrieval). |
-| `favoriteMemorySlots` | Integer | Maximum number of favorite/pinned memories that will not be pruned during memory cleanup (Local Retrieval). |
-| `AI-Driven Memory Retrieval (enableAiMemoryRetrieval)` | Boolean | Lets the AI model decide which previously stored memories should be retrieved for the current conversation (AI-Driven Retrieval). |
-| `Base Candidate Memories (baseCandidateMemories)` | Integer | Sets the initial number of candidate memories gathered before they are sent to the AI (AI-Driven Retrieval). |
+| `Enable Memories (outputMemories)` | String | Controls memory creation: OFF, AVERAGE (records significant moments), or HIGH (always records a memory every conversation with Pokémon, consumes more tokens/processing). |
+| `maxStoredMemories` | Integer | Maximum stored memory size per Pokémon in jsonl files. |
+| `maxRelevantMemories` | Integer | Maximum relevant memories retrieved and sent in the prompt. (Local Retrieval) |
+| `Favorite Memory Slots (favoriteMemorySlots)` | Integer | Number of favorite memory slots added as extra prompt context. (Local Retrieval) |
+| `AI-Driven Memory Retrieval (enableAiMemoryRetrieval)` | Boolean | Enables sending candidate memories directly to the AI in the prompt under [CANDIDATE_MEMORIES], allowing the LLM model to select and reference relevant past memories naturally. (AI-Driven Retrieval) |
+| `Base Candidate Memories (baseCandidateMemories)` | Integer | Base number of candidate memories retrieved for initial search. Increases dynamically based on active party size. (AI-Driven Retrieval) |
 
 ### Experimental (Server)
 > **Warning:** These options may cause unexpected effects on the mod or the world, use with CAUTION.
 
 | Variable | Type | Description |
 |-----------------------------|------|------------------------------------------------------------------------------------------------------------------------------------|
-| `characteristics` | List of Strings **(Legacy)** | Legacy configuration for defining Pokémon personalities. Replaced by the Pokémon Personality Editor. |
-| `wildPokemonCanBeHostile` | Boolean | Allows wild Pokémon to become irritated and hostile toward the player through dialogue interactions. |
-| `hostileDamageMultiplier` | Float | Damage multiplier applied to physical attacks from hostile wild Pokémon (default: 0.75x). |
-| `Enable April Fools Actions (outputApril1)` | Boolean | Activates special joke actions (destructive, use with caution!). |
-| `Enable Pokémon Language (outputPokemonLanguage)` | Boolean | Makes Pokémon speak using iconic vocalizations (e.g., 'Pika Pika'). Automatically deactivates outputDialogue when in use. |
-| `Only Nearby Chat (onlyNearbyChat)` | Boolean | Restricts listening to nearby players only. Works only if listenToChat is enabled. |
+| `Monolith Mode (Legacy) (monolithMode)` | Boolean | NOT RECOMMENDED. Sends dialogue, memories, traits, quirks, quests, and state updates bundled into a single monolithic prompt, the old way before the optimized pipeline. Significantly increases response latency and may degrade AI response quality. |
+| `Shared Trainer Pokémon Dialogue (experimentalSharedPokemonDialogue)` | Boolean | [EXPERIMENTAL] Lets active Pokémon of nearby trainers talk together in a single shared conversation (the first player's AI generates dialogue, then each trainer runs their own Stage 2 for friendship/memories/traits). Requires: Optimized Mode ON, Allow Custom Client Prompt OFF, and Allow Client Personality Editing OFF. |
+| `characteristics` | List of Strings **(Legacy)** | list to define characteristics of a specific Pokémon for the AI. Format: `<pokemonName>: <text>` |
+| `Wild Pokémon Hostility (wildPokemonCanBeHostile)` | Boolean | Allows wild Pokémon to use the hostile action (H) to target and attack players. |
+| `Hostile Damage Multiplier (hostileDamageMultiplier)` | Float | Multiplies physical damage of wild Pokémon executing H and creatures generated in Raids (0.10x to 5.00x). |
+| `Enable April Fools Actions (outputApril1)` | Boolean | Activates special 'April Fools' actions (e.g nuke, imaginary technique). Most actions are destructive. Only enable this if you want chaos! |
 
 ---
 

@@ -48,6 +48,14 @@ object CobblebrainClientRuntimeNeoForge {
             }
         }
 
+        CobblebrainClientCommon.sendDialogueTriggersToServer = { dialogueOnBattle, dialogueOnDamage ->
+            if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                net.neoforged.neoforge.network.PacketDistributor.sendToServer(
+                    CobblebrainPayloads.PlayerDialogueTriggersPayload(dialogueOnBattle, dialogueOnDamage)
+                )
+            }
+        }
+
         CobblebrainClientCommon.sendOfflineSettingsToServer = { offlineMode, offlineTalkMode ->
             if (net.minecraft.client.Minecraft.getInstance().player != null) {
                 net.neoforged.neoforge.network.PacketDistributor.sendToServer(
