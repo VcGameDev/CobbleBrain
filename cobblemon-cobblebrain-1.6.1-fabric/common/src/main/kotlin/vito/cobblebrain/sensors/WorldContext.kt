@@ -444,7 +444,7 @@ object SensoryScanner {
         val skyLight = level.getBrightness(LightLayer.SKY, pos)
         val blockLight = level.getBrightness(LightLayer.BLOCK, pos)
         val hasSkyLight = level.dimensionType().hasSkyLight()
-        val isNight = hasSkyLight && (level.dayTime % 24000) in 13000..23000
+        val isNight = hasSkyLight && (level.dayTime % 24000) >= 13000
         val effectiveSky = if (!hasSkyLight) 0 else if (isNight) minOf(skyLight, 4) else skyLight
         val hereLight = maxOf(effectiveSky, blockLight)
 

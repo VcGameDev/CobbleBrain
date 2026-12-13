@@ -9,9 +9,13 @@ object PlayerNicknameManager {
     private val chatListenDistances = ConcurrentHashMap<UUID, Int>()
     private val dialogueOnBattleByPlayer = ConcurrentHashMap<UUID, Boolean>()
     private val dialogueOnDamageByPlayer = ConcurrentHashMap<UUID, Boolean>()
+    private val maxInteractionSavesByPlayer = ConcurrentHashMap<UUID, Int>()
 
     const val DEFAULT_DIALOGUE_ON_BATTLE = true
     const val DEFAULT_DIALOGUE_ON_DAMAGE = false
+    const val DEFAULT_MAX_INTERACTION_SAVES = 3
+    const val MIN_MAX_INTERACTION_SAVES = 0
+    const val MAX_MAX_INTERACTION_SAVES = 50
 
     const val DEFAULT_INTERACTION_RADIUS = 10.0
     const val MIN_INTERACTION_RADIUS = 2.0
@@ -64,12 +68,21 @@ object PlayerNicknameManager {
         return dialogueOnDamageByPlayer[uuid] ?: DEFAULT_DIALOGUE_ON_DAMAGE
     }
 
+    fun setMaxInteractionSaves(uuid: UUID, count: Int) {
+        maxInteractionSavesByPlayer[uuid] = count.coerceIn(MIN_MAX_INTERACTION_SAVES, MAX_MAX_INTERACTION_SAVES)
+    }
+
+    fun getMaxInteractionSaves(uuid: UUID): Int {
+        return maxInteractionSavesByPlayer[uuid] ?: DEFAULT_MAX_INTERACTION_SAVES
+    }
+
     fun clearPlayer(uuid: UUID) {
         nicknames.remove(uuid)
         interactionRadii.remove(uuid)
         chatListenDistances.remove(uuid)
         dialogueOnBattleByPlayer.remove(uuid)
         dialogueOnDamageByPlayer.remove(uuid)
+        maxInteractionSavesByPlayer.remove(uuid)
     }
 
     fun clearAll() {
@@ -78,5 +91,6 @@ object PlayerNicknameManager {
         chatListenDistances.clear()
         dialogueOnBattleByPlayer.clear()
         dialogueOnDamageByPlayer.clear()
+        maxInteractionSavesByPlayer.clear()
     }
 }

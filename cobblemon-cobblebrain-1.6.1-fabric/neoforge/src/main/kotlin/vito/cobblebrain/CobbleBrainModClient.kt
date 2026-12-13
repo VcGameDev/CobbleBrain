@@ -207,6 +207,7 @@ object CobbleBrainModClientNeoForge {
             config.dialogueOnBattle,
             config.dialogueOnDamage
         )
+        CobblebrainClientCommon.sendMaxInteractionSavesToServer?.invoke(config.maxInteractionSaves)
         CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
             config.offlineMode || forceOfflineMode,
             config.offlineTalkMode

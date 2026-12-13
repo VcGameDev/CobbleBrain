@@ -90,6 +90,59 @@ object DialogueSystem {
 
     val scheduledMessages: MutableMap<UUID, MutableList<ScheduledMessage>> = ConcurrentHashMap()
     val messagesSinceLastRecap = ConcurrentHashMap<UUID, Int>()
+    private val sessionPromptCounts = ConcurrentHashMap<UUID, Int>()
+    private val recentMemoryTurns = ConcurrentHashMap<UUID, ArrayDeque<MutableSet<String>>>()
+
+    private fun shouldIncludeSessionRecap(playerUuid: UUID, incrementCounter: Boolean): Boolean {
+        val count = sessionPromptCounts.getOrDefault(playerUuid, 0)
+        val shouldInclude = count == 0 || count % 10 == 0
+        if (incrementCounter) {
+            sessionPromptCounts[playerUuid] = count + 1
+        }
+        return shouldInclude
+    }
+
+    private fun advanceRecentMemoryTurn(playerUuid: UUID) {
+        val limit = PlayerNicknameManager.getMaxInteractionSaves(playerUuid)
+        synchronized(recentMemoryTurns) {
+            if (limit <= 0) {
+                recentMemoryTurns.remove(playerUuid)
+                return
+            }
+            val turns = recentMemoryTurns.getOrPut(playerUuid) { ArrayDeque() }
+            turns.addLast(mutableSetOf())
+            while (turns.size > limit) {
+                turns.removeFirst()
+            }
+        }
+    }
+
+    private fun recordRecentMemoryKey(playerUuid: UUID, pokemonUuid: UUID, memoryText: String) {
+        val limit = PlayerNicknameManager.getMaxInteractionSaves(playerUuid)
+        synchronized(recentMemoryTurns) {
+            if (limit <= 0) {
+                recentMemoryTurns.remove(playerUuid)
+                return
+            }
+            val turns = recentMemoryTurns.getOrPut(playerUuid) { ArrayDeque() }
+            if (turns.isEmpty()) {
+                turns.addLast(mutableSetOf())
+            }
+            turns.last().add("$pokemonUuid|$memoryText")
+            while (turns.size > limit) {
+                turns.removeFirst()
+            }
+        }
+    }
+
+    private fun getRecentMemoryKeys(playerUuid: UUID): Set<String> {
+        val limit = PlayerNicknameManager.getMaxInteractionSaves(playerUuid)
+        if (limit <= 0) return emptySet()
+        synchronized(recentMemoryTurns) {
+            val turns = recentMemoryTurns[playerUuid] ?: return emptySet()
+            return turns.takeLast(limit).flatten().toSet()
+        }
+    }
 
     private val pokemonAliasMap =
         mutableMapOf<UUID, MutableMap<String, UUID>>()
@@ -267,6 +320,8 @@ object DialogueSystem {
         playerSleepingState.remove(playerUuid)
         lastPrompt.remove(playerUuid)
         messagesSinceLastRecap.remove(playerUuid)
+        sessionPromptCounts.remove(playerUuid)
+        synchronized(recentMemoryTurns) { recentMemoryTurns.remove(playerUuid) }
         notifiedPersonalityThisSession.remove(playerUuid)
     }
 
@@ -283,6 +338,8 @@ object DialogueSystem {
         lastPromptContext.clear()
         scheduledMessages.clear()
         messagesSinceLastRecap.clear()
+        sessionPromptCounts.clear()
+        synchronized(recentMemoryTurns) { recentMemoryTurns.clear() }
         notifiedPersonalityThisSession.clear()
         pokemonAliasMap.clear()
         reversePokemonAliasMap.clear()
@@ -2648,11 +2705,6 @@ object DialogueSystem {
                 
                 if (!OfflinePlayers.isOffline(player.uuid)) {
                     bringQuestGiverNearPlayer(player, quest)
-                    val ativos = PokemonQuery.findActivePokemon(player)
-                    val prompt = buildPrompt(player, ativos, "IMPORTANT: ${player.name.string} has successfully found the item storage and completed $giverName's treasure quest! Inside, they found: $itemsStr. $giverName should talk about the items found and thank the player!")
-                    isWaitingForQuestResponse[player.uuid] = true
-                    questResponseTimeout[player.uuid] = level.server.tickCount.toLong() + 600
-                    sendToPlayer?.invoke(player, prompt)
                 }
 
                 player.sendSystemMessage(
@@ -2663,6 +2715,14 @@ object DialogueSystem {
                 CobblebrainWorldSave.moveQuest(player.uuid.toString(), giverUuid, "TREASURE", "COMPLETED")
                 adjustKarma(player, giverName, 3) // Gain 3 karma for finding treasure
                 giveQuestXp(player, quest)
+
+                if (!OfflinePlayers.isOffline(player.uuid)) {
+                    val ativos = PokemonQuery.findActivePokemon(player)
+                    val prompt = buildPrompt(player, ativos, "IMPORTANT: ${player.name.string} has successfully found the item storage and completed $giverName's treasure quest! Inside, they found: $itemsStr. $giverName should talk about the items found and thank the player!")
+                    isWaitingForQuestResponse[player.uuid] = true
+                    questResponseTimeout[player.uuid] = level.server.tickCount.toLong() + 600
+                    sendToPlayer?.invoke(player, prompt)
+                }
                 
                 // Mark to despawn after 1 tick
                 pendingBarrelRemovals[net.minecraft.core.GlobalPos.of(level.dimension(), pos)] = level.server.tickCount.toLong() + 1
@@ -3575,8 +3635,9 @@ object DialogueSystem {
             .take(config.favoriteMemorySlots)
             .map { it.first }
 
-        val normalCandidateMemoriesPerPoke = candidateMemoriesPerPoke.mapValues { entry ->
-            entry.value.filter { !it.isFavorite }.toMutableList()
+        val recentMemoryKeys = getRecentMemoryKeys(player.uuid)
+        val normalCandidateMemoriesPerPoke = candidateMemoriesPerPoke.mapValues { (pokeUuidStr, list) ->
+            list.filter { !it.isFavorite && "$pokeUuidStr|${it.memory}" !in recentMemoryKeys }.toMutableList()
         }
 
         val equalizedCandidates = mutableListOf<Pair<Memory, Int>>()
@@ -4343,19 +4404,21 @@ object DialogueSystem {
                     appendLine()
                 }
 
-            // Inject last session summary if present
-            val sessionSummary = CobblebrainWorldSave.getSessionSummary(player.uuid.toString())
-            if (sessionSummary != null && config.enableRecap) {
-                appendLine("[LAST SESSION RECAP]")
-                appendLine(sessionSummary)
-                appendLine()
-            }
-
             // Compute memories first so we know if this is an AI memory retrieval pre-pass (don't consume one-shot events on pre-pass)
             val memorySection = if (recommendedTopics == null) {
                 buildMemoryPromptSection(player, activePokemon, context, moreText, forcedRelevantMemory, selectedPasturePokemon)
             } else ""
             val isMemoryRetrievalPass = memorySection.contains("[CANDIDATE_MEMORIES]")
+
+            // Inject last session summary when joining (count == 0) and every 10 prompts
+            val sessionSummary = CobblebrainWorldSave.getSessionSummary(player.uuid.toString())
+            val includeRecapHere = sessionSummary != null && config.enableRecap &&
+                shouldIncludeSessionRecap(player.uuid, incrementCounter = !isMemoryRetrievalPass)
+            if (includeRecapHere) {
+                appendLine("[LAST SESSION RECAP]")
+                appendLine(sessionSummary)
+                appendLine()
+            }
 
             // Player Message / Spontaneous Conversation Section
             if (recommendedTopics != null) {
@@ -4405,10 +4468,20 @@ object DialogueSystem {
             }
 
             val activeQuests = CobblebrainWorldSave.getActiveQuests(player)
-            if (activeQuests.isNotEmpty() && config.outputQuests) {
+            val displayedActiveQuests = if (moreText.contains("[QUEST EVENT]")) {
+                activeQuests.filterNot { q ->
+                    val qType = q.get("type")?.asString ?: ""
+                    val qGiver = CobblebrainWorldSave.getGiverNameFromQuest(q)
+                    moreText.contains("$qGiver has just started a $qType quest") ||
+                        moreText.contains("$qGiver has just started an $qType quest")
+                }
+            } else {
+                activeQuests
+            }
+            if (displayedActiveQuests.isNotEmpty() && config.outputQuests) {
                 appendLine("[ACTIVE QUESTS]")
                 appendLine("(Context only — mention active quests naturally when relevant or fitting a Pokémon's personality, without repeating them on every turn.)")
-                activeQuests.forEach { q ->
+                displayedActiveQuests.forEach { q ->
                     val type = q.get("type").asString
                     val summary = q.get("questSummary")?.asString ?: "No summary"
                     val storyId = q.get("storyId")?.asString ?: "generic"
@@ -4490,7 +4563,9 @@ object DialogueSystem {
                     parts += "Friendship: $friendshipPercent%"
                     val pokeEntity = p.entity
                     val isShoulder = PokemonQuery.isShoulderMounted(player, p)
-                    if (pokeEntity?.isPokemonFlying == true) parts += "Flying"
+                    if (pokeEntity != null && pokeEntity.canFly() && (pokeEntity.isPokemonFlying || pokeEntity.isFlying()) && !pokeEntity.onGround()) {
+                        parts += "Flying"
+                    }
                     if (pokeEntity?.passengers?.any { it is ServerPlayer } == true) parts += "Mounted"
                     if (isShoulder) parts += "Riding player shoulder"
                     if (pokeEntity != null && !isShoulder && pokeEntity.level() == player.level()) {
@@ -4941,14 +5016,14 @@ object DialogueSystem {
             // Memory Diary Creation: Based on outputMemories ("OFF", "AVERAGE", "HIGH")
             val memMode = config.outputMemories.uppercase()
             val memoryFlagged = "MEMORY" in flags
-            if (memMode != "OFF") {
+            val includeMemoryDiary = memMode == "HIGH" || (memMode != "OFF" && memoryFlagged)
+            if (includeMemoryDiary) {
                 allowedTagList += "&MEMORY:"
                 val isHigh = (memMode == "HIGH")
                 appendLine("[MEMORY DIARY]")
                 when {
                     isHigh -> appendLine("MANDATORY: You must generate a memorable summary (&MEMORY:) of this interaction for each participating Pokémon:")
-                    memoryFlagged -> appendLine("IMPORTANT: This interaction was flagged as memorable. Generate a lasting memory (&MEMORY:) for each participating Pokémon involved:")
-                    else -> appendLine("If this interaction involved bonding, humor, discoveries, promises, emotions, or notable events, summarize it into a lasting memory (&MEMORY:):")
+                    else -> appendLine("IMPORTANT: This interaction was flagged as memorable. Generate a lasting memory (&MEMORY:) for each participating Pokémon involved:")
                 }
                 appendLine("Format: &MEMORY:<PokemonName>:<MemoryText>|<5 to 7 comma-separated keywords>")
                 appendLine()
@@ -4977,22 +5052,27 @@ object DialogueSystem {
                 appendLine("Record strictly what you directly observed in this conversation:")
                 appendLine("- Story Recap: In 1-2 concise sentences, summarize the events, topics discussed, and immediate plans established in this conversation.")
                 appendLine("  Format: &STORY_RECAP:<observed event and conversation summary>")
-                appendLine("- Character About (&CHAR_RECAP): 1 short behavioral sentence (max ~25 words / 160 characters) describing how the Pokémon acts, speaks, and treats the trainer (never invent lore). It REPLACES the previous About completely—do NOT append to it.")
+                appendLine("- Character About (&CHAR_RECAP): 1 short behavioral sentence (max ~25 words / 160 characters) describing how the Pokémon acts, speaks, and treats the trainer (never invent lore). Keep it grounded in the Pokémon's Nature—do not let a single brief mood or one-off remark override its Nature. It REPLACES the previous About completely—do NOT append to it.")
                 appendLine("  Format: &CHAR_RECAP:<PokemonName>:<1 short behavioral sentence>")
                 appendLine("  Current About status for participating Pokémon:")
                 activePokemon.forEach { p ->
                     val displayName = reverseAliases[p.uuid] ?: p.nickname?.string?.takeIf { it.isNotBlank() } ?: p.species.name
+                    val natureName = p.effectiveNature.name.path
                     val personality = MemorySystem.loadPersonality(p.uuid.toString(), displayName)
                     when {
                         !personality.effectiveCanUpdatePersonality || !personality.effectiveAllowAiEditAbout ->
-                            appendLine("  - $displayName | LOCKED (do NOT output &CHAR_RECAP for this Pokémon)")
+                            appendLine("  - $displayName (Nature: $natureName) | LOCKED (do NOT output &CHAR_RECAP for this Pokémon)")
                         personality.about.isBlank() ->
-                            appendLine("  - $displayName | Current About: (empty — generate initial 1-sentence About)")
+                            appendLine("  - $displayName (Nature: $natureName) | Current About: (empty — generate initial 1-sentence About aligned with its Nature and observed behavior)")
                         else ->
-                            appendLine("  - $displayName | Current About: \"${personality.about}\" (ONLY rewrite if new behavior/nuance emerged; otherwise omit &CHAR_RECAP)")
+                            appendLine("  - $displayName (Nature: $natureName) | Current About: \"${personality.about}\" (ONLY rewrite if new behavior/nuance emerged; otherwise omit &CHAR_RECAP)")
                     }
                 }
                 appendLine()
+            }
+
+            if (allowedTagList.isEmpty()) {
+                return ""
             }
 
             appendLine("##OUTPUT RULES##")
@@ -5206,8 +5286,9 @@ object DialogueSystem {
             .map { it.first }
 
         // Normal memories (excluding favorites) enter standard quota & diversity scoring
-        val normalCandidateMemoriesPerPoke = candidateMemoriesPerPoke.mapValues { entry ->
-            entry.value.filter { !it.isFavorite }.toMutableList()
+        val recentMemoryKeys = getRecentMemoryKeys(player.uuid)
+        val normalCandidateMemoriesPerPoke = candidateMemoriesPerPoke.mapValues { (pokeUuidStr, list) ->
+            list.filter { !it.isFavorite && "$pokeUuidStr|${it.memory}" !in recentMemoryKeys }.toMutableList()
         }
 
         // Rank memories individually per Pokémon and apply equal quota
@@ -5388,9 +5469,9 @@ object DialogueSystem {
             }
             appendLine()
 
-            // Inject last session summary if present
+            // Inject last session summary when joining (count == 0) and every 10 prompts
             val sessionSummary = CobblebrainWorldSave.getSessionSummary(player.uuid.toString())
-            if (sessionSummary != null && config.enableRecap) {
+            if (sessionSummary != null && config.enableRecap && shouldIncludeSessionRecap(player.uuid, incrementCounter = true)) {
                 appendLine("[LAST SESSION RECAP]")
                 appendLine(sessionSummary)
                 appendLine()
@@ -5427,10 +5508,20 @@ object DialogueSystem {
             
             // Quests
             val activeQuests = CobblebrainWorldSave.getActiveQuests(player)
-            if (activeQuests.isNotEmpty() && config.outputQuests) {
+            val displayedActiveQuests = if (moreText.contains("[QUEST EVENT]")) {
+                activeQuests.filterNot { q ->
+                    val qType = q.get("type")?.asString ?: ""
+                    val qGiver = CobblebrainWorldSave.getGiverNameFromQuest(q)
+                    moreText.contains("$qGiver has just started a $qType quest") ||
+                        moreText.contains("$qGiver has just started an $qType quest")
+                }
+            } else {
+                activeQuests
+            }
+            if (displayedActiveQuests.isNotEmpty() && config.outputQuests) {
                 appendLine("[ACTIVE QUESTS]")
                 appendLine("(Context only — mention active quests naturally when relevant or fitting a Pokémon's personality, without repeating them on every turn.)")
-                activeQuests.forEach { q ->
+                displayedActiveQuests.forEach { q ->
                     val type = q.get("type").asString
                     val summary = q.get("questSummary")?.asString ?: "No summary"
                     val storyId = q.get("storyId")?.asString ?: "generic"
@@ -5530,7 +5621,7 @@ object DialogueSystem {
                     parts += "Friendship: $friendshipPercent%"
                     val pokeEntity = p.entity
                     val isShoulder = PokemonQuery.isShoulderMounted(player, p)
-                    if (pokeEntity?.isPokemonFlying == true) {
+                    if (pokeEntity != null && pokeEntity.canFly() && (pokeEntity.isPokemonFlying || pokeEntity.isFlying()) && !pokeEntity.onGround()) {
                         parts += "Flying"
                     }
                     if (pokeEntity?.passengers?.any { it is ServerPlayer } == true) {
@@ -6375,6 +6466,9 @@ object DialogueSystem {
 
         // Replace any previous dialogue with this new set
         scheduledMessages[player.uuid] = novasMensagens.toMutableList()
+        if (novasMensagens.isNotEmpty()) {
+            advanceRecentMemoryTurn(player.uuid)
+        }
 
         // Process &START_QUEST tag if generated in foreground
         if (contentWithoutFlags.contains("&START_QUEST", ignoreCase = true)) {
@@ -6418,17 +6512,19 @@ object DialogueSystem {
                     includeRecap = shouldRunRecap
                 )
 
-                vito.cobblebrain.engine.StoryDebugger.recordLog(
-                    storyId = "system",
-                    blockId = "stage1_foreground",
-                    blockType = vito.cobblebrain.model.NodeType.DIALOGUE,
-                    status = vito.cobblebrain.engine.NodeExecutionStatus.SUCCESS,
-                    level = "INFO",
-                    message = "Stage 1 Foreground completed. Triggering asynchronous Stage 2 background state resolution (flags=$effectiveFlags, recap=$shouldRunRecap).",
-                    server = server
-                )
+                if (bgPrompt.isNotBlank()) {
+                    vito.cobblebrain.engine.StoryDebugger.recordLog(
+                        storyId = "system",
+                        blockId = "stage1_foreground",
+                        blockType = vito.cobblebrain.model.NodeType.DIALOGUE,
+                        status = vito.cobblebrain.engine.NodeExecutionStatus.SUCCESS,
+                        level = "INFO",
+                        message = "Stage 1 Foreground completed. Triggering asynchronous Stage 2 background state resolution (flags=$effectiveFlags, recap=$shouldRunRecap).",
+                        server = server
+                    )
 
-                sendToPlayerBackground?.invoke(player, bgPrompt)
+                    sendToPlayerBackground?.invoke(player, bgPrompt)
+                }
             }
 
             // Experimental Shared Multiplayer Dialogue: trigger parallel Stage 2 on each participating listener
@@ -6484,7 +6580,9 @@ object DialogueSystem {
                             listenerFlags,
                             includeRecap = listenerShouldRunRecap
                         )
-                        sendToPlayerBackground?.invoke(listenerPlayer, listenerBgPrompt)
+                        if (listenerBgPrompt.isNotBlank()) {
+                            sendToPlayerBackground?.invoke(listenerPlayer, listenerBgPrompt)
+                        }
                     }
                 }
             }
@@ -7108,6 +7206,7 @@ object DialogueSystem {
 
                     targets.forEach { target ->
                         MemorySystem.saveMemory(target.uuid.toString(), memoryObj, target.cleanDisplayName)
+                        recordRecentMemoryKey(player.uuid, target.uuid, memoryText)
                     }
                 }
             }

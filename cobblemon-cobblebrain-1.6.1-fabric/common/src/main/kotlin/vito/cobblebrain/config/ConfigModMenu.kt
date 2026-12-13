@@ -3064,6 +3064,7 @@ object CobblebrainConfigScreen {
                 clientConfig.dialogueOnBattle,
                 clientConfig.dialogueOnDamage
             )
+            CobblebrainClientCommon.sendMaxInteractionSavesToServer?.invoke(clientConfig.maxInteractionSaves)
             CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
                 clientConfig.offlineMode || effectiveForceOfflineMode(),
                 clientConfig.offlineTalkMode

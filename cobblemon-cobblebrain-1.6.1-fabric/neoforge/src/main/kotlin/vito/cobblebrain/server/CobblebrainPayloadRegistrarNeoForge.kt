@@ -178,6 +178,20 @@ object CobblebrainPayloadRegistrarNeoForge {
         }
 
         registrar.playToServer(
+            CobblebrainPayloads.PlayerMaxInteractionSavesPayload.TYPE,
+            CobblebrainPayloads.PlayerMaxInteractionSavesPayload.CODEC
+        ) { payload, context ->
+            val player = context.player() as? ServerPlayer ?: return@playToServer
+
+            context.enqueueWork {
+                vito.cobblebrain.social.PlayerNicknameManager.setMaxInteractionSaves(
+                    player.uuid,
+                    payload.maxInteractionSaves
+                )
+            }
+        }
+
+        registrar.playToServer(
             CobblebrainPayloads.OfflineSettingsPayload.TYPE,
             CobblebrainPayloads.OfflineSettingsPayload.CODEC
         ) { payload, context ->

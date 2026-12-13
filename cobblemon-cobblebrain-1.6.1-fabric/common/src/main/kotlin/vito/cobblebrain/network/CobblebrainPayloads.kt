@@ -920,5 +920,23 @@ object CobblebrainPayloads {
 
         override fun type() = TYPE
     }
+
+    /** Client → Server: Sync per-player Recent Context Limit (maxInteractionSaves) */
+    data class PlayerMaxInteractionSavesPayload(
+        val maxInteractionSaves: Int
+    ) : CustomPacketPayload {
+        companion object {
+            val ID = ResourceLocation("cobblebrain", "player_max_interaction_saves")
+            val TYPE = CustomPacketPayload.Type<PlayerMaxInteractionSavesPayload>(ID)
+
+            val CODEC: StreamCodec<RegistryFriendlyByteBuf, PlayerMaxInteractionSavesPayload> =
+                StreamCodec.of(
+                    { buf, payload -> buf.writeInt(payload.maxInteractionSaves) },
+                    { buf -> PlayerMaxInteractionSavesPayload(buf.readInt()) }
+                )
+        }
+
+        override fun type() = TYPE
+    }
 }
 
