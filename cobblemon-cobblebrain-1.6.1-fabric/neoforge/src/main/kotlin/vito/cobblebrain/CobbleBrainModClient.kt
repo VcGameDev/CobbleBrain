@@ -203,6 +203,11 @@ object CobbleBrainModClientNeoForge {
         CobblebrainClientCommon.sendNicknameToServer?.invoke(name)
         CobblebrainClientCommon.sendInteractionRadiusToServer?.invoke(config.wildPokemonInteractionRadius)
         CobblebrainClientCommon.sendChatListenDistanceToServer?.invoke(config.playerChatListenDistance)
+        CobblebrainClientCommon.sendDialogueTriggersToServer?.invoke(
+            config.dialogueOnBattle,
+            config.dialogueOnDamage
+        )
+        CobblebrainClientCommon.sendMaxInteractionSavesToServer?.invoke(config.maxInteractionSaves)
         CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
             config.offlineMode || forceOfflineMode,
             config.offlineTalkMode

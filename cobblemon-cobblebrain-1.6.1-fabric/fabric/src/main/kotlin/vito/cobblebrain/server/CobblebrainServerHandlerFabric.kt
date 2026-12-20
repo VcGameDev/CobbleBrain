@@ -79,6 +79,29 @@ object CobblebrainServerHandlerFabric {
             }
         }
 
+        // Player Dialogue Triggers (Battle / Damage)
+        ServerPlayNetworking.registerGlobalReceiver(vito.cobblebrain.network.CobblebrainPayloads.PlayerDialogueTriggersPayload.TYPE) { payload, context ->
+            context.server().execute {
+                val player: ServerPlayer = context.player()
+                vito.cobblebrain.social.PlayerNicknameManager.setDialogueTriggers(
+                    player.uuid,
+                    payload.dialogueOnBattle,
+                    payload.dialogueOnDamage
+                )
+            }
+        }
+
+        // Player Recent Context Limit (maxInteractionSaves)
+        ServerPlayNetworking.registerGlobalReceiver(vito.cobblebrain.network.CobblebrainPayloads.PlayerMaxInteractionSavesPayload.TYPE) { payload, context ->
+            context.server().execute {
+                val player: ServerPlayer = context.player()
+                vito.cobblebrain.social.PlayerNicknameManager.setMaxInteractionSaves(
+                    player.uuid,
+                    payload.maxInteractionSaves
+                )
+            }
+        }
+
         // Player Offline Settings
         ServerPlayNetworking.registerGlobalReceiver(vito.cobblebrain.network.CobblebrainPayloads.OfflineSettingsPayload.TYPE) { payload, context ->
             context.server().execute {

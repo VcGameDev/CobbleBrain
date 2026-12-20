@@ -31,7 +31,9 @@ data class AiProfile(
     var maxPokemonDislikes: Int = 5,
     var outputMemories: String = "AVERAGE",
     var outputPokemonLanguage: Boolean = false,
-    var enableRecap: Boolean = true
+    var enableRecap: Boolean = true,
+    var dialogueOnBattle: Boolean = true,
+    var dialogueOnDamage: Boolean = false
 ) {
     var maxAiLikes: Int
         get() = maxPokemonLikes
@@ -67,7 +69,9 @@ data class AiProfile(
             maxPokemonDislikes = maxPokemonDislikes,
             outputMemories = outputMemories,
             outputPokemonLanguage = outputPokemonLanguage,
-            enableRecap = enableRecap
+            enableRecap = enableRecap,
+            dialogueOnBattle = dialogueOnBattle,
+            dialogueOnDamage = dialogueOnDamage
         )
     }
 }
@@ -96,6 +100,8 @@ object AiProfileManager {
         }
         p.psychicTranslation = try { ClientConfigHandler.clientConfig.psychicTranslation } catch (_: Throwable) { false }
         p.showHunger = try { ClientConfigHandler.clientConfig.showHunger } catch (_: Throwable) { false }
+        p.dialogueOnBattle = try { ClientConfigHandler.clientConfig.dialogueOnBattle } catch (_: Throwable) { true }
+        p.dialogueOnDamage = try { ClientConfigHandler.clientConfig.dialogueOnDamage } catch (_: Throwable) { false }
         if (p.instruct.isEmpty()) {
             p.instruct = CobblebrainClientConfig.DEFAULT_INSTRUCT
         }
@@ -238,7 +244,13 @@ object AiProfileManager {
             cfg.outputFormat = p.outputFormat
             cfg.activeAiProfileId = p.id
             cfg.enableRecap = p.enableRecap
+            cfg.dialogueOnBattle = p.dialogueOnBattle
+            cfg.dialogueOnDamage = p.dialogueOnDamage
             ClientConfigHandler.save()
+            vito.cobblebrain.client.CobblebrainClientCommon.sendDialogueTriggersToServer?.invoke(
+                p.dialogueOnBattle,
+                p.dialogueOnDamage
+            )
 
             val srvCfg = ConfigHandler.config
             srvCfg.useDefaultOutput = p.useDefaultOutput
@@ -289,6 +301,9 @@ object AiProfileManager {
                                 if (prim.isBoolean) {
                                     pObj.addProperty("outputMemories", if (prim.asBoolean) "AVERAGE" else "OFF")
                                 }
+                            }
+                            if (!pObj.has("dialogueOnBattle")) {
+                                pObj.addProperty("dialogueOnBattle", true)
                             }
                         }
                         val profile = gson.fromJson(elem, AiProfile::class.java)

@@ -65,6 +65,22 @@ object CobblebrainClientHandlerFabric {
             }
         }
 
+        CobblebrainClientCommon.sendDialogueTriggersToServer = { dialogueOnBattle, dialogueOnDamage ->
+            if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                ClientPlayNetworking.send(
+                    CobblebrainPayloads.PlayerDialogueTriggersPayload(dialogueOnBattle, dialogueOnDamage)
+                )
+            }
+        }
+
+        CobblebrainClientCommon.sendMaxInteractionSavesToServer = { count ->
+            if (net.minecraft.client.Minecraft.getInstance().player != null) {
+                ClientPlayNetworking.send(
+                    CobblebrainPayloads.PlayerMaxInteractionSavesPayload(count)
+                )
+            }
+        }
+
         CobblebrainClientCommon.sendOfflineSettingsToServer = { offlineMode, offlineTalkMode ->
             if (net.minecraft.client.Minecraft.getInstance().player != null) {
                 ClientPlayNetworking.send(
@@ -130,6 +146,11 @@ object CobblebrainClientHandlerFabric {
                 CobblebrainClientCommon.sendNicknameToServer?.invoke(nickname)
                 CobblebrainClientCommon.sendInteractionRadiusToServer?.invoke(config.wildPokemonInteractionRadius)
                 CobblebrainClientCommon.sendChatListenDistanceToServer?.invoke(config.playerChatListenDistance)
+                CobblebrainClientCommon.sendDialogueTriggersToServer?.invoke(
+                    config.dialogueOnBattle,
+                    config.dialogueOnDamage
+                )
+                CobblebrainClientCommon.sendMaxInteractionSavesToServer?.invoke(config.maxInteractionSaves)
                 CobblebrainClientCommon.sendOfflineSettingsToServer?.invoke(
                     config.offlineMode || forceOfflineMode,
                     config.offlineTalkMode

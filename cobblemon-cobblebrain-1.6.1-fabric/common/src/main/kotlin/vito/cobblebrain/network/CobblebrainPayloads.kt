@@ -893,5 +893,50 @@ object CobblebrainPayloads {
 
         override fun type() = TYPE
     }
+
+    /** Client → Server: Sync per-player dialogue triggers (battle & damage) */
+    data class PlayerDialogueTriggersPayload(
+        val dialogueOnBattle: Boolean,
+        val dialogueOnDamage: Boolean
+    ) : CustomPacketPayload {
+        companion object {
+            val ID = ResourceLocation("cobblebrain", "player_dialogue_triggers")
+            val TYPE = CustomPacketPayload.Type<PlayerDialogueTriggersPayload>(ID)
+
+            val CODEC: StreamCodec<RegistryFriendlyByteBuf, PlayerDialogueTriggersPayload> =
+                StreamCodec.of(
+                    { buf, payload ->
+                        buf.writeBoolean(payload.dialogueOnBattle)
+                        buf.writeBoolean(payload.dialogueOnDamage)
+                    },
+                    { buf ->
+                        PlayerDialogueTriggersPayload(
+                            buf.readBoolean(),
+                            buf.readBoolean()
+                        )
+                    }
+                )
+        }
+
+        override fun type() = TYPE
+    }
+
+    /** Client → Server: Sync per-player Recent Context Limit (maxInteractionSaves) */
+    data class PlayerMaxInteractionSavesPayload(
+        val maxInteractionSaves: Int
+    ) : CustomPacketPayload {
+        companion object {
+            val ID = ResourceLocation("cobblebrain", "player_max_interaction_saves")
+            val TYPE = CustomPacketPayload.Type<PlayerMaxInteractionSavesPayload>(ID)
+
+            val CODEC: StreamCodec<RegistryFriendlyByteBuf, PlayerMaxInteractionSavesPayload> =
+                StreamCodec.of(
+                    { buf, payload -> buf.writeInt(payload.maxInteractionSaves) },
+                    { buf -> PlayerMaxInteractionSavesPayload(buf.readInt()) }
+                )
+        }
+
+        override fun type() = TYPE
+    }
 }
 

@@ -146,7 +146,7 @@ class CobblebrainNeoForge(modEventBus: IEventBus) {
         val player = event.entity as? ServerPlayer ?: return
         val server = player.server
 
-        DialogueSystem.validateQuestGiversOnPlayerJoin(server, player)
+        DialogueSystem.scheduleValidateQuestGiversOnPlayerJoin(server, player)
         CobblebrainNetworkingNeoForge.sendConfig(player)
 
         // Sync cooldowns for player

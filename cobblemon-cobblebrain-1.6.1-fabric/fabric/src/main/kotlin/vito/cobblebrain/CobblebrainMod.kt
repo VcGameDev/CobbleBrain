@@ -132,6 +132,16 @@ object CobblebrainMod : ModInitializer {
         )
 
         PayloadTypeRegistry.playC2S().register(
+            CobblebrainPayloads.PlayerDialogueTriggersPayload.TYPE,
+            CobblebrainPayloads.PlayerDialogueTriggersPayload.CODEC
+        )
+
+        PayloadTypeRegistry.playC2S().register(
+            CobblebrainPayloads.PlayerMaxInteractionSavesPayload.TYPE,
+            CobblebrainPayloads.PlayerMaxInteractionSavesPayload.CODEC
+        )
+
+        PayloadTypeRegistry.playC2S().register(
             CobblebrainPayloads.VoiceInputPayload.TYPE,
             CobblebrainPayloads.VoiceInputPayload.CODEC
         )
@@ -281,7 +291,7 @@ object CobblebrainMod : ModInitializer {
         ServerPlayConnectionEvents.JOIN.register { handler, _, server ->
             val player = handler.player
             CobblebrainNetworkingFabric.sendConfig(player)
-            DialogueSystem.validateQuestGiversOnPlayerJoin(server, player)
+            DialogueSystem.scheduleValidateQuestGiversOnPlayerJoin(server, player)
 
             // Sync cooldowns for player
             vito.cobblebrain.sensors.PokemonCommands.syncCooldowns(player)

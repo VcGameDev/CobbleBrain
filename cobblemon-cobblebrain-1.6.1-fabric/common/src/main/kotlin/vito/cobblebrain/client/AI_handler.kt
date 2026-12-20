@@ -156,10 +156,10 @@ class AIHandler {
         ) = clientConfig.debugLogging
         private val TIMEOUT_SECONDS get() = clientConfig.requestTimeoutSeconds
         private val USER_LANGUAGE get() = clientConfig.selectedLanguage
-        const val HEADER = """
+        val HEADER = """
         ##OUTPUT FORMAT##
         Follow all rules strictly.
-        """
+        """.trimIndent()
 
         val DIALOGUE get() = """
         DIALOGUE FORMAT
@@ -170,9 +170,8 @@ class AIHandler {
         separator=|
         short dialogue only
         wild pokemon allowed
-        never embed action codes inside dialogue text
         response language=$USER_LANGUAGE
-        """
+        """.trimIndent()
 
         val CANON_DIALOGUE get() = """
         DIALOGUE FORMAT
@@ -185,23 +184,23 @@ class AIHandler {
         short creature sounds only
         wild pokemon allowed
         NEVER translate or explain sounds
-        """
+        """.trimIndent()
 
-        const val FRIENDSHIP = """
+        val FRIENDSHIP = """
         FRIENDSHIP FORMAT
         %name:+/-1~5
         only delta value
         one change per pokemon
         wild pokemon never change
         respect PLUS/MINUS settings
-        """
+        """.trimIndent()
 
         val PSYCHIC_TRANSLATION get() = """
         PSYCHIC TRANSLATION
         Psychic Pokémon speak $USER_LANGUAGE naturally.
         They may occasionally interpret another Pokémon's intentions or emotions.
         Do not translate literally, only if it improves the conversation.
-        """
+        """.trimIndent()
 
         val MEMORY get() = """
         MEMORY FORMAT
@@ -211,7 +210,7 @@ class AIHandler {
         keywords = comma separated list of 7 relevant lowercase keywords
         Memory text and keywords must be written in $USER_LANGUAGE.
         Generate exactly one memory at the end of each conversation.
-        """
+        """.trimIndent()
 
         fun getActionSection(): String {
             val party: List<Pokemon> = try {
@@ -278,25 +277,25 @@ class AIHandler {
             }.trim()
         }
 
-        const val CATCH = """
+        val CATCH = """
         GUARANTEED CATCH FORMAT
         format=!name
         guarantees next catch
         wild pokemon only
         requires strong positive interaction
         rare
-        """
+        """.trimIndent()
 
-        const val APRIL1 = """
+        val APRIL1 = """
         April1 mode is active: extra actions allowed (follow ACTION FORMAT):
           fire type: fireball machine | nuke
           psychic type: psychic stand
           fairy type: imaginary technique
           flying type: final judgment
           any type: ssstyle
-        """
+        """.trimIndent()
 
-        const val QUEST = """
+        val QUEST = """
         QUEST SYSTEM
         types=STORY/SECONDARY/ADVICE
         quests start via natural pokemon dialogue
@@ -306,9 +305,9 @@ class AIHandler {
         score reflects player help quality
         wait for [QUEST COMPLETED]/[QUEST FAILED]
         &=short quest summary EN
-        """
+        """.trimIndent()
 
-        const val RESUME = """
+        val RESUME = """
         RESUME FORMAT
         =summary
         recent events and conversation topics only
@@ -317,7 +316,7 @@ class AIHandler {
         focus only on what happened
         max 4 sentences
         EN only
-        """
+        """.trimIndent()
 
         val GENERAL get() = buildString {
             appendLine("GENERAL RULES")
@@ -329,14 +328,14 @@ class AIHandler {
             appendLine("- if no Pokémon can respond, output only: \"NO POK HEARD\"")
             appendLine("- consistent names")
             appendLine("- no self-talk unless the [CREATIVEPROMPT] tells the opposite")
+            appendLine("- factor in each Pokémon's Nature in dialogue and reactions alongside personality and context, unless [CREATIVEPROMPT] says otherwise")
             appendLine("- never speak or act for the player")
             appendLine("- player IDs belong to players, not Pokémon")
             appendLine("- isolated awareness: Pokémon minds are separate. A Pokémon only knows what it directly witnessed; it is unaware of past dialogues that occurred without it.")
             appendLine("- unless a wild Pokémon explicitly appeared in [LAST INTERACTIONS], it treats the player as a complete stranger.")
 
             if (!SHOW_HUNGER) {
-                appendLine("- never initiate conversations about hunger, food, eating, or fullness. Only discuss them if the player explicitly asks.")
-                appendLine("- STRICTLY IGNORE any past memories or context regarding food, eating, fullness, or hunger unless the player explicitly asks in their current message.")
+                appendLine("- never initiate conversations about hunger, food, eating, or fullness, and strictly ignore past memories/context about food or hunger unless the player explicitly asks in their current message.")
             }
         }
     }
@@ -427,24 +426,30 @@ class AIHandler {
 
     private fun buildStage1RoutingSection(): String {
         val actionsRestriction = if (SyncedConfig.outputActions) ", optional # actions (separated by |)" else ""
-        val noActionsNote = if (!SyncedConfig.outputActions) "\nDo NOT generate any # action tags." else ""
-        val catchFlag = if (SyncedConfig.outputGuaranteedCatch) "\n- CATCH: Wild Pokémon persuaded and explicitly agrees to join team (wild only)." else ""
-        val questInstruction = if (SyncedConfig.outputQuests) "\nIf a nearby wild Pokémon offers a new quest in dialogue, append &START_QUEST:<PokemonName>:<TYPE> (types: ITEM, BATTLE, TREASURE, ADVICE) and include [FLAG: QUEST]." else ""
-        return """
-        ##ROUTING FLAGS##
-        Append applicable tags at the very end of your response (omit entirely if mundane):
-        Format: [FLAG: TAG1, TAG2]
-
-        - FRIENDSHIP: Meaningful emotional impact (praise, comfort, affection, insult). Skip small-talk/orders.
-        - QUEST: Starting a quest (&START_QUEST), active quest discussion, progress, completion, or advice.
-        - MEMORY: Memorable bonding, humor, secrets, promises, battle milestones. Skip routine small-talk.
-        - TRAIT: Major psychological shift, or discovering/revealing a strong like or dislike. Never for routine chatter or open slots.
-        - QUIRK: Developing or breaking a distinct habit, tic, or ritual from a profound event. Never for routine actions or open slots.
-        - RECAP: Story progression, plans agreed upon, or a companion clearly demonstrating their demeanor.$catchFlag
-        
-        ##STAGE 1 RESTRICTIONS##
-        Generate ONLY in-character spoken dialogue$actionsRestriction and flags.$noActionsNote$questInstruction
-        """.trimIndent()
+        return buildString {
+            appendLine("##ROUTING FLAGS##")
+            appendLine("Append applicable tags at the very end of your response (omit entirely if mundane):")
+            appendLine("Format: [FLAG: TAG1, TAG2]")
+            appendLine()
+            appendLine("- FRIENDSHIP: Meaningful emotional impact (praise, comfort, affection, insult). Skip small-talk/orders.")
+            appendLine("- QUEST: Starting a quest (&START_QUEST), active quest discussion, progress, completion, or advice.")
+            appendLine("- MEMORY: Memorable bonding, humor, secrets, promises, battle milestones. Skip routine small-talk.")
+            appendLine("- TRAIT: Major psychological shift, or discovering/revealing a strong like or dislike. Never for routine chatter or open slots.")
+            appendLine("- QUIRK: Developing or breaking a distinct habit, tic, or ritual from a profound event. Never for routine actions or open slots.")
+            appendLine("- RECAP: Story progression, plans agreed upon, or a companion clearly demonstrating their demeanor.")
+            if (SyncedConfig.outputGuaranteedCatch) {
+                appendLine("- CATCH: Wild Pokémon persuaded and explicitly agrees to join team (wild only).")
+            }
+            appendLine()
+            appendLine("##STAGE 1 RESTRICTIONS##")
+            appendLine("Generate ONLY in-character spoken dialogue$actionsRestriction and flags.")
+            if (!SyncedConfig.outputActions) {
+                appendLine("Do NOT generate any # action tags.")
+            }
+            if (SyncedConfig.outputQuests) {
+                appendLine("If a nearby wild Pokémon offers a new quest in dialogue, append &START_QUEST:<PokemonName>:<TYPE> (types: ITEM, BATTLE, TREASURE, ADVICE) and include [FLAG: QUEST].")
+            }
+        }.trim()
     }
 
     private fun resolveOutputFormatToUse(): String {

@@ -307,6 +307,9 @@ data class GrowActionConfig(
     var enabledForPlayer: Boolean = true,
     var enabledForAI: Boolean = true,
     var growIntervalTicks: Int = 20,
+    var allowCobblemonBerries: Boolean = true,
+    var allowApricorns: Boolean = false,
+    var allowNetherWart: Boolean = false,
     @com.google.gson.annotations.SerializedName("active")
     var legacyActive: Boolean? = null
 ) {
@@ -547,6 +550,30 @@ data class SongActionConfig(
     }
 }
 
+data class EatActionConfig(
+    var enabledForPlayer: Boolean = true,
+    var enabledForAI: Boolean = true,
+    var onlyPlayerDropped: Boolean = false,
+    @com.google.gson.annotations.SerializedName("active")
+    var legacyActive: Boolean? = null
+) {
+    var active: Boolean
+        get() = legacyActive ?: (enabledForPlayer || enabledForAI)
+        set(value) {
+            enabledForPlayer = value
+            enabledForAI = value
+            legacyActive = null
+        }
+
+    fun migrateLegacy() {
+        legacyActive?.let {
+            enabledForPlayer = it
+            enabledForAI = it
+            legacyActive = null
+        }
+    }
+}
+
 data class ActionSettings(
     var cook: CookActionConfig = CookActionConfig(),
     var grow: GrowActionConfig = GrowActionConfig(),
@@ -559,7 +586,7 @@ data class ActionSettings(
     var teleport: TeleportActionConfig = TeleportActionConfig(),
     var attack: AttackActionConfig = AttackActionConfig(),
     var protect: ProtectActionConfig = ProtectActionConfig(),
-    var eat: BaseActionConfig = BaseActionConfig(),
+    var eat: EatActionConfig = EatActionConfig(),
     var buff: BuffActionConfig = BuffActionConfig(),
     var debuffEnemy: DebuffEnemyActionConfig = DebuffEnemyActionConfig(),
     var excavate: ExcavateActionConfig = ExcavateActionConfig(),
